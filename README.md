@@ -39,7 +39,7 @@ Voraussetzung: Home Assistant 2024.11 oder neuer.
 | Alle Lichter im Raum sind aus | `Aus` (hat Vorrang vor Szenen; Text einstellbar, leer = abgeschaltet) |
 | Keine bzw. keine erreichbaren Lichter im Raum | passende Szene, sonst `Aus` |
 | Keine Szene passt | Text aus den Optionen (Standard „Keine“, leer = unbekannt) |
-| Szene wurde gerade aktiviert | sofort deren Name, nach der Einschwingzeit wird geprüft |
+| Szene wurde gerade aktiviert | sofort deren Name; der tatsächliche Zustand der Lampen danach gilt ebenfalls als „Szene aktiv“ (Lampen treffen Farben oft nicht exakt) |
 
 **Raum einer Szene:** Bereich der `scene.*`-Entität. Ist keiner gesetzt und
 liegen alle Geräte der Szene im selben Bereich, wird dieser genommen
@@ -52,7 +52,7 @@ haben keinen gespeicherten Soll-Zustand und werden übersprungen.
 Ändern sich Szenen, Bereiche oder Zuordnungen, lädt sich die Integration
 selbst neu.
 
-**Attribute des Sensors:** `scene_entity_id`, `last_activated`,
+**Attribute des Sensors:** `mismatch` (warum die zuletzt aktivierte Szene nicht passt), `scene_entity_id`, `last_activated`,
 `matching_scenes`, `available_scenes`, `area_id`.
 
 ## Optionen

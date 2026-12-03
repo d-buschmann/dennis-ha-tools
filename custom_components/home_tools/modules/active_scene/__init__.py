@@ -47,8 +47,8 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.util import dt as dt_util
 
 from ...core.module import HomeToolsModule
-from .matcher import UNAVAILABLE_STATES, MatchOptions, entity_matches
-from .scene_store import SCENE_DOMAIN, SceneDefinition, async_load_scenes
+from .matcher import UNAVAILABLE_STATES, MatchOptions, entity_mismatch
+from .scene_store import SCENE_DOMAIN, SceneDefinition, SceneTarget, async_load_scenes
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -81,6 +81,13 @@ class AreaTracker:
         self._listeners: list[Callable[[], None]] = []
         self._cancel_eval: Callable[[], None] | None = None
         self._hold_until: datetime | None = None
+        self._hold_scene: SceneDefinition | None = None
+        self._learn_until: datetime | None = None
+        # Tatsächlicher Zustand nach dem Aktivieren je Szene. Lampen treffen
+        # die gespeicherte Farbe oft nicht exakt; der gelernte Zustand gilt
+        # dann ebenfalls als "Szene aktiv".
+        self.learned: dict[str, dict[str, SceneTarget]] = {}
+        self.mismatch: str | None = None
 
         for scene in scenes:
             state = self.hass.states.get(scene.entity_id)
@@ -109,6 +116,11 @@ class AreaTracker:
         self.last_activated[scene.entity_id] = when
         settle = float(self.module.option("settle_time"))
         self._hold_until = dt_util.utcnow() + timedelta(seconds=settle)
+        self._hold_scene = scene
+        # Etwas länger lernen als die Einschwingzeit: manche Lampen melden
+        # ihren Endzustand erst nach der Überblendung.
+        self._learn_until = dt_util.utcnow() + timedelta(seconds=settle + max(settle, 5.0))
+        self.learned.pop(scene.entity_id, None)
         self._set(scene, self.matching if scene in self.matching else [scene], False)
         self.schedule_evaluate(settle)
 
@@ -116,11 +128,35 @@ class AreaTracker:
     def evaluate(self) -> None:
         now = dt_util.utcnow()
         if self._hold_until and now < self._hold_until:
+            self._learn()
             self.schedule_evaluate((self._hold_until - now).total_seconds())
             return
         self._hold_until = None
+        if self._hold_scene is not None:
+            self._learn()
+            if self._learn_until is None or now >= self._learn_until:
+                self._hold_scene = None
+            else:
+                self.schedule_evaluate((self._learn_until - now).total_seconds())
 
-        matching = [s for s in self.scenes if self.module.scene_matches(s)]
+        # Grund merken, warum die zuletzt aktivierte Szene nicht passt.
+        last = max(
+            self.scenes,
+            key=lambda s: self.last_activated[s.entity_id].timestamp()
+            if s.entity_id in self.last_activated
+            else 0.0,
+        )
+        self.mismatch = (
+            self.module.scene_mismatch(last, self.learned.get(last.entity_id))
+            if last.entity_id in self.last_activated
+            else None
+        )
+        if self.mismatch:
+            self.mismatch = f"{last.name}: {self.mismatch}"
+
+        matching = [
+            s for s in self.scenes if self.module.scene_matches(s, self.learned.get(s.entity_id))
+        ]
         lights = self.module.lights_status(self.lights)
         # Lichter vorhanden und alle aus -> "Aus" (vor Szenen).
         # Keine (erreichbaren) Lichter -> passende Szene, sonst ebenfalls "Aus".
@@ -137,6 +173,28 @@ class AreaTracker:
                 ),
             )
         self._set(active, matching, all_off)
+
+    @callback
+    def _learn(self) -> None:
+        """Ist-Zustand der gerade aktivierten Szene als Referenz speichern."""
+        scene = self._hold_scene
+        if scene is None:
+            return
+        snapshot: dict[str, SceneTarget] = {}
+        for entity_id in scene.targets:
+            state = self.hass.states.get(entity_id)
+            if state is None or state.state in UNAVAILABLE_STATES:
+                continue
+            snapshot[entity_id] = SceneTarget(state.state, dict(state.attributes))
+        # Nur lernen, wenn alle Entitäten den Ein/Aus-Zustand der Szene haben –
+        # sonst wurde die Szene gar nicht (vollständig) umgesetzt.
+        if all(
+            entity_id in snapshot
+            and snapshot[entity_id].state.lower() == str(target.state).lower()
+            for entity_id, target in scene.targets.items()
+            if entity_id.split(".", 1)[0] == "light"
+        ):
+            self.learned[scene.entity_id] = snapshot
 
     @callback
     def _set(
@@ -375,19 +433,38 @@ class ActiveSceneModule(HomeToolsModule):
 
     # ---- Auswertung -------------------------------------------------------
 
-    def scene_matches(self, scene: SceneDefinition) -> bool:
-        for entity_id, target in scene.targets.items():
+    def _targets_mismatch(self, targets: dict[str, SceneTarget]) -> str | None:
+        for entity_id, target in targets.items():
             current: State | None = self.hass.states.get(entity_id)
-            if not entity_matches(
+            reason = entity_mismatch(
                 entity_id.split(".", 1)[0],
                 target.state,
                 target.attributes,
                 current.state if current else None,
                 current.attributes if current else {},
                 self._match_opts,
-            ):
-                return False
-        return True
+            )
+            if reason:
+                name = current.name if current else entity_id
+                return f"{name} – {reason}"
+        return None
+
+    def scene_mismatch(
+        self, scene: SceneDefinition, learned: dict[str, SceneTarget] | None = None
+    ) -> str | None:
+        """None, wenn die Szene passt (gespeichert oder gelernt), sonst der Grund."""
+        reason = self._targets_mismatch(scene.targets)
+        if reason and learned:
+            # Gelernter Zustand: gleiche Entitäten, Ist-Werte nach dem Aktivieren.
+            merged = {**scene.targets, **learned}
+            if self._targets_mismatch(merged) is None:
+                return None
+        return reason
+
+    def scene_matches(
+        self, scene: SceneDefinition, learned: dict[str, SceneTarget] | None = None
+    ) -> bool:
+        return self.scene_mismatch(scene, learned) is None
 
     @property
     def off_state(self) -> str | None:

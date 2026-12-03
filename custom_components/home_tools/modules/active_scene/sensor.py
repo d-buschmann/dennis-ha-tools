@@ -63,6 +63,7 @@ class ActiveSceneSensor(SensorEntity):
             "last_activated": last.isoformat() if last else None,
             "matching_scenes": [s.name for s in self._tracker.matching],
             "available_scenes": [s.name for s in self._tracker.scenes],
+            "mismatch": self._tracker.mismatch,
             "all_lights_off": self._tracker.all_off,
             "lights": self._tracker.lights,
             "area_id": self._tracker.area_id,

@@ -118,39 +118,76 @@ def _both(target: Mapping[str, Any], current: Mapping[str, Any], attr: str) -> b
     return target.get(attr) is not None and current.get(attr) is not None
 
 
-def _light_attributes_match(
+def _light_mismatch(
     target: Mapping[str, Any], current: Mapping[str, Any], tol: float
-) -> bool:
+) -> str | None:
+    def diff(attr: str) -> str:
+        return f"{attr}: Szene {target.get(attr)}, ist {current.get(attr)}"
+
     if _both(target, current, "brightness") and not _numeric(255)(
         target["brightness"], current["brightness"], tol
     ):
-        return False
+        return diff("brightness")
 
     t_mode = target.get("color_mode")
     c_mode = current.get("color_mode")
 
     if t_mode == "color_temp":
         if c_mode and c_mode != "color_temp":
-            return False
+            return diff("color_mode")
         if _both(target, current, "color_temp_kelvin"):
             if not _relative(target["color_temp_kelvin"], current["color_temp_kelvin"], tol):
-                return False
+                return diff("color_temp_kelvin")
         elif _both(target, current, "color_temp"):
             if not _relative(target["color_temp"], current["color_temp"], tol):
-                return False
+                return diff("color_temp")
     elif t_mode in COLOR_MODES or t_mode is None:
         if _both(target, current, "hs_color"):
             if not _hs(target["hs_color"], current["hs_color"], tol):
-                return False
+                return diff("hs_color")
         elif t_mode is None and _both(target, current, "color_temp_kelvin"):
             if not _relative(target["color_temp_kelvin"], current["color_temp_kelvin"], tol):
-                return False
+                return diff("color_temp_kelvin")
 
     effect = target.get("effect")
     if effect is not None and _norm(effect) not in NO_EFFECT:
         if _norm(effect) != _norm(current.get("effect")):
-            return False
-    return True
+            return diff("effect")
+    return None
+
+
+def entity_mismatch(
+    domain: str,
+    target_state: Any,
+    target_attrs: Mapping[str, Any],
+    current_state: str | None,
+    current_attrs: Mapping[str, Any],
+    opts: MatchOptions,
+) -> str | None:
+    """None, wenn die Entität passt – sonst der Grund als kurzer Text."""
+    if current_state is None or current_state in UNAVAILABLE_STATES:
+        return None if opts.ignore_unavailable else f"Zustand: {current_state or 'fehlt'}"
+
+    t_state = _norm(target_state)
+    t_num, c_num = _num(target_state), _num(current_state)
+    if t_num is not None and c_num is not None:
+        if not _relative(t_num, c_num, opts.tolerance):
+            return f"Zustand: Szene {target_state}, ist {current_state}"
+    elif t_state != _norm(current_state):
+        return f"Zustand: Szene {target_state}, ist {current_state}"
+
+    if opts.ignore_attributes or t_state == "off":
+        return None
+
+    if domain == "light":
+        return _light_mismatch(target_attrs, current_attrs, opts.tolerance)
+
+    for attr, compare in ATTRIBUTE_RULES.get(domain, ()):
+        if _both(target_attrs, current_attrs, attr) and not compare(
+            target_attrs[attr], current_attrs[attr], opts.tolerance
+        ):
+            return f"{attr}: Szene {target_attrs[attr]}, ist {current_attrs[attr]}"
+    return None
 
 
 def entity_matches(
@@ -162,26 +199,7 @@ def entity_matches(
     opts: MatchOptions,
 ) -> bool:
     """True, wenn die Entität dem Soll-Zustand der Szene entspricht."""
-    if current_state is None or current_state in UNAVAILABLE_STATES:
-        return opts.ignore_unavailable
-
-    t_state = _norm(target_state)
-    t_num, c_num = _num(target_state), _num(current_state)
-    if t_num is not None and c_num is not None:
-        if not _relative(t_num, c_num, opts.tolerance):
-            return False
-    elif t_state != _norm(current_state):
-        return False
-
-    if opts.ignore_attributes or t_state == "off":
-        return True
-
-    if domain == "light":
-        return _light_attributes_match(target_attrs, current_attrs, opts.tolerance)
-
-    for attr, compare in ATTRIBUTE_RULES.get(domain, ()):
-        if _both(target_attrs, current_attrs, attr) and not compare(
-            target_attrs[attr], current_attrs[attr], opts.tolerance
-        ):
-            return False
-    return True
+    return (
+        entity_mismatch(domain, target_state, target_attrs, current_state, current_attrs, opts)
+        is None
+    )
