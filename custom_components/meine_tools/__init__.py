@@ -1,4 +1,4 @@
-"""Raumszenen – zeigt pro Raum die aktive Szene an (modular erweiterbar)."""
+"""Meine Tools – modulare Sammlung eigener Home-Assistant-Funktionen."""
 
 from __future__ import annotations
 
@@ -13,21 +13,21 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from .const import CONF_MODULES, DOMAIN
-from .core.module import RoomScenesModule
+from .core.module import MeineToolsModule
 from .modules import MODULES
 
 _LOGGER = logging.getLogger(__name__)
 
 
 @dataclass
-class RoomScenesData:
+class MeineToolsData:
     """Laufzeitdaten eines Konfigurationseintrags."""
 
-    modules: dict[str, RoomScenesModule]
+    modules: dict[str, MeineToolsModule]
     platforms: list[Platform] = field(default_factory=list)
 
 
-type RoomScenesConfigEntry = ConfigEntry[RoomScenesData]
+type MeineToolsConfigEntry = ConfigEntry[MeineToolsData]
 
 
 def enabled_modules(entry: ConfigEntry) -> list[str]:
@@ -35,9 +35,9 @@ def enabled_modules(entry: ConfigEntry) -> list[str]:
     return list(entry.options.get(CONF_MODULES, list(MODULES)))
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: RoomScenesConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: MeineToolsConfigEntry) -> bool:
     """Integration einrichten."""
-    modules: dict[str, RoomScenesModule] = {}
+    modules: dict[str, MeineToolsModule] = {}
     for key in enabled_modules(entry):
         module_cls = MODULES.get(key)
         if module_cls is None:
@@ -46,7 +46,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: RoomScenesConfigEntry) -
         modules[key] = module_cls(hass, entry)
 
     platforms = sorted({p for m in modules.values() for p in m.platforms})
-    entry.runtime_data = RoomScenesData(modules=modules, platforms=platforms)
+    entry.runtime_data = MeineToolsData(modules=modules, platforms=platforms)
 
     for module in modules.values():
         await module.async_setup()
@@ -59,7 +59,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: RoomScenesConfigEntry) -
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: RoomScenesConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: MeineToolsConfigEntry) -> bool:
     """Integration entladen."""
     data = entry.runtime_data
     unloaded = await hass.config_entries.async_unload_platforms(entry, data.platforms)
@@ -74,7 +74,7 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
     await hass.config_entries.async_reload(entry.entry_id)
 
 
-async def _async_cleanup_devices(hass: HomeAssistant, entry: RoomScenesConfigEntry) -> None:
+async def _async_cleanup_devices(hass: HomeAssistant, entry: MeineToolsConfigEntry) -> None:
     """Raum-Geräte entfernen, an denen keine Entität mehr hängt."""
     modules = entry.runtime_data.modules.values()
     try:

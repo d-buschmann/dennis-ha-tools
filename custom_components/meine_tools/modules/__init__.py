@@ -6,10 +6,10 @@ greifen automatisch darauf zu.
 
 from __future__ import annotations
 
-from ..core.module import RoomScenesModule
+from ..core.module import MeineToolsModule
 from .active_scene import ActiveSceneModule
 
-MODULES: dict[str, type[RoomScenesModule]] = {
+MODULES: dict[str, type[MeineToolsModule]] = {
     module.key: module
     for module in (
         ActiveSceneModule,

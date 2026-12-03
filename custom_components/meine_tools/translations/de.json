@@ -2,21 +2,21 @@
   "config": {
     "step": {
       "user": {
-        "title": "Raumszenen",
-        "description": "Zeigt für jeden Bereich mit Szenen die aktive Szene an.",
+        "title": "Meine Tools",
+        "description": "Eigene Funktionen für Home Assistant. Wähle die Module, die du nutzen willst.",
         "data": {
           "modules": "Module"
         }
       }
     },
     "abort": {
-      "single_instance_allowed": "Raumszenen ist bereits eingerichtet."
+      "single_instance_allowed": "Meine Tools ist bereits eingerichtet."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Raumszenen – Einstellungen",
+        "title": "Meine Tools – Einstellungen",
         "data": {
           "modules": "Aktivierte Module",
           "active_scene_no_scene_state": "Text, wenn keine Szene aktiv ist (leer = unbekannt)",

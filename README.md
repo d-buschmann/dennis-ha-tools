@@ -1,4 +1,13 @@
-# Raumszenen (Home Assistant)
+# Meine Tools (Home Assistant)
+
+Modulare Sammlung eigener Funktionen für Home Assistant. Module lassen sich
+im Optionsmenü einzeln an- und abschalten.
+
+| Modul | Funktion |
+|---|---|
+| Aktive Szene pro Raum | Sensor mit dem Namen der aktiven Szene je Raum |
+
+## Modul: Aktive Szene pro Raum
 
 Zeigt pro Raum (Bereich) die gerade aktive Szene an. Für jeden Bereich mit
 mindestens einer Szene entsteht ein Gerät mit dem Sensor **Aktive Szene**,
@@ -10,10 +19,10 @@ Helligkeit, Farbe, Position, Lautstärke …).
 
 ## Installation
 
-1. Ordner `custom_components/room_scenes` nach `/config/custom_components/` kopieren
+1. Ordner `custom_components/meine_tools` nach `/config/custom_components/` kopieren
    (oder das Repository in HACS als benutzerdefiniertes Repository hinzufügen).
 2. Home Assistant neu starten.
-3. *Einstellungen → Geräte & Dienste → Integration hinzufügen → Raumszenen*.
+3. *Einstellungen → Geräte & Dienste → Integration hinzufügen → Meine Tools*.
 4. Einstellungen später über **Konfigurieren** an der Integration.
 
 Voraussetzung: Home Assistant 2024.11 oder neuer.
@@ -57,12 +66,12 @@ selbst neu.
 ## Aufbau und neue Module
 
 ```
-custom_components/room_scenes/
+custom_components/meine_tools/
 ├── __init__.py          # Kern: lädt Module, leitet Plattformen weiter, räumt leere Geräte auf
 ├── config_flow.py       # Einrichtung + Optionsmenü (aus allen Modulen zusammengesetzt)
 ├── sensor.py            # Plattform sammelt Sensoren aller Module ein
 ├── core/
-│   ├── module.py        # Basisklasse RoomScenesModule
+│   ├── module.py        # Basisklasse MeineToolsModule
 │   └── devices.py       # gemeinsames Raum-Gerät pro Bereich
 └── modules/
     ├── __init__.py      # MODULES-Register
@@ -75,7 +84,7 @@ custom_components/room_scenes/
 
 Neues Modul hinzufügen:
 
-1. Ordner `modules/<name>/` anlegen, Klasse von `RoomScenesModule` ableiten
+1. Ordner `modules/<name>/` anlegen, Klasse von `MeineToolsModule` ableiten
    (`key`, `name`, `platforms`, `default_options`, `async_setup`,
    `async_setup_platform`).
 2. In `modules/__init__.py` in `MODULES` eintragen.

@@ -2,21 +2,21 @@
   "config": {
     "step": {
       "user": {
-        "title": "Room Scenes",
-        "description": "Shows the active scene for every area that has scenes.",
+        "title": "Meine Tools",
+        "description": "Custom Home Assistant features. Choose the modules you want to use.",
         "data": {
           "modules": "Modules"
         }
       }
     },
     "abort": {
-      "single_instance_allowed": "Room Scenes is already set up."
+      "single_instance_allowed": "Meine Tools is already set up."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Room Scenes options",
+        "title": "Meine Tools – options",
         "data": {
           "modules": "Enabled modules",
           "active_scene_no_scene_state": "Text when no scene is active (empty = unknown)",

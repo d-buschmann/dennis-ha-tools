@@ -1,6 +1,6 @@
 {
-  "domain": "room_scenes",
-  "name": "Raumszenen",
+  "domain": "meine_tools",
+  "name": "Meine Tools",
   "codeowners": ["@d-buschmann"],
   "config_flow": true,
   "dependencies": ["scene"],

@@ -1,7 +1,7 @@
 """Einrichtung und Optionsmenü.
 
 Das Optionsmenü setzt sich aus der Modulauswahl und den Feldern aller Module
-zusammen (``RoomScenesModule.options_schema``). Neue Module bringen ihre
+zusammen (``MeineToolsModule.options_schema``). Neue Module bringen ihre
 Einstellungen also automatisch mit.
 """
 
@@ -39,7 +39,7 @@ def _modules_selector() -> SelectSelector:
     )
 
 
-class RoomScenesConfigFlow(ConfigFlow, domain=DOMAIN):
+class MeineToolsConfigFlow(ConfigFlow, domain=DOMAIN):
     """Einrichtung über die UI."""
 
     VERSION = 1
@@ -63,11 +63,11 @@ class RoomScenesConfigFlow(ConfigFlow, domain=DOMAIN):
 
     @staticmethod
     @callback
-    def async_get_options_flow(config_entry: ConfigEntry) -> RoomScenesOptionsFlow:
-        return RoomScenesOptionsFlow()
+    def async_get_options_flow(config_entry: ConfigEntry) -> MeineToolsOptionsFlow:
+        return MeineToolsOptionsFlow()
 
 
-class RoomScenesOptionsFlow(OptionsFlow):
+class MeineToolsOptionsFlow(OptionsFlow):
     """Optionsmenü (Zahnrad bzw. "Konfigurieren" in der Integration)."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
