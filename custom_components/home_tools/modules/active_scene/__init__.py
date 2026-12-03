@@ -283,6 +283,20 @@ class ActiveSceneModule(HomeToolsModule):
             if reg_entry.unique_id.startswith(prefix) and reg_entry.unique_id not in valid:
                 ent_reg.async_remove(reg_entry.entity_id)
 
+        # Alte IDs (…_aktive_szene) auf das Schema …_aktiveszene umstellen.
+        from .sensor import sensor_entity_id  # noqa: PLC0415
+
+        for area_id in self.trackers:
+            current = ent_reg.async_get_entity_id("sensor", self.entry.domain, self.unique_id(area_id))
+            wanted = sensor_entity_id(self.hass, area_id)
+            if (
+                current
+                and current != wanted
+                and current.endswith("_aktive_szene")
+                and ent_reg.async_get(wanted) is None
+            ):
+                ent_reg.async_update_entity(current, new_entity_id=wanted)
+
     @callback
     def _register_listeners(self, hass: HomeAssistant) -> None:
         if self._member_areas:

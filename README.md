@@ -12,8 +12,9 @@ im Optionsmenü einzeln an- und abschalten.
 ## Modul: Aktive Szene pro Raum
 
 Zeigt pro Raum (Bereich) die gerade aktive Szene an. Für jeden Bereich mit
-mindestens einer Szene entsteht ein Gerät mit dem Sensor **Aktive Szene**,
-z. B. `sensor.wohnzimmer_aktive_szene` → `Fernsehabend`.
+mindestens einer Szene entsteht ein Dienst **Aktive Szene**, der dem Raum
+zugeordnet ist, mit dem Sensor `sensor.[raum]_aktiveszene`,
+z. B. `sensor.wohnzimmer_aktiveszene` → `Fernsehabend`.
 
 Die Erkennung funktioniert wie bei Stateful Scenes: Eine Szene gilt als aktiv,
 wenn alle ihre Entitäten den gespeicherten Zustand haben (mit Toleranz bei
@@ -74,7 +75,7 @@ custom_components/home_tools/
 ├── sensor.py            # Plattform sammelt Sensoren aller Module ein
 ├── core/
 │   ├── module.py        # Basisklasse HomeToolsModule
-│   └── devices.py       # gemeinsames Raum-Gerät pro Bereich
+│   └── devices.py       # ein Gerät (Dienst) pro Raum und Modul
 └── modules/
     ├── __init__.py      # MODULES-Register
     └── active_scene/    # Modul "Aktive Szene pro Raum"
@@ -95,8 +96,8 @@ Neues Modul hinzufügen:
 4. Für eine neue Plattform (z. B. `select`, `switch`) eine Datei wie
    `sensor.py` im Hauptordner anlegen – sie ruft nur
    `module.async_setup_platform(...)` auf.
-5. Entitäten mit `area_device_info(...)` an das Raum-Gerät hängen, damit alles
-   eines Raums auf einem Gerät landet.
+5. Entitäten mit `module_device_info(...)` an ein eigenes Gerät pro Raum
+   hängen (Name = Modulfunktion, Bereich = Raum).
 
 ## Updates
 
