@@ -1,5 +1,7 @@
 # Meine Tools (Home Assistant)
 
+<img src="custom_components/meine_tools/brand/icon.png" alt="Meine Tools Icon" width="96">
+
 Modulare Sammlung eigener Funktionen für Home Assistant. Module lassen sich
 im Optionsmenü einzeln an- und abschalten.
 
@@ -95,3 +97,15 @@ Neues Modul hinzufügen:
    `module.async_setup_platform(...)` auf.
 5. Entitäten mit `area_device_info(...)` an das Raum-Gerät hängen, damit alles
    eines Raums auf einem Gerät landet.
+
+## Updates
+
+Neue Versionen werden in HACS als Update angezeigt:
+
+- **Ohne GitHub-Releases** (aktuell): Jeder Push auf `main` ist ein Update.
+- **Mit GitHub-Releases**: Nur neue Releases sind Updates. Dafür bei jeder
+  Version `version` in `manifest.json` erhöhen und ein Release mit dem Tag
+  `vX.Y.Z` anlegen.
+
+Das Icon liegt in `custom_components/meine_tools/brand/` und wird ab
+Home Assistant 2026.3 automatisch angezeigt.
