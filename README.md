@@ -101,12 +101,11 @@ Neues Modul hinzufügen:
 
 ## Updates
 
-Neue Versionen werden in HACS als Update angezeigt:
-
-- **Ohne GitHub-Releases** (aktuell): Jeder Push auf `main` ist ein Update.
-- **Mit GitHub-Releases**: Nur neue Releases sind Updates. Dafür bei jeder
-  Version `version` in `manifest.json` erhöhen und ein Release mit dem Tag
-  `vX.Y.Z` anlegen.
+Versionen sind Zahlen (z. B. `0.4.0`). Für ein Update `version` in
+`custom_components/home_tools/manifest.json` erhöhen und auf `main` pushen –
+die GitHub Action `.github/workflows/release.yml` legt daraus automatisch ein
+Release an, das HACS als Update anbietet. Pushes ohne neue Version erscheinen
+nicht als Update.
 
 Das Icon liegt in `custom_components/home_tools/brand/` und wird ab
 Home Assistant 2026.3 automatisch angezeigt.

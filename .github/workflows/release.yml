@@ -1,0 +1,39 @@
+# Legt automatisch ein GitHub-Release an, sobald sich die Version in
+# custom_components/home_tools/manifest.json ändert. HACS zeigt dann die
+# Versionsnummer (z. B. 0.4.0) und bietet sie als Update an.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - custom_components/home_tools/manifest.json
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version aus manifest.json lesen
+        id: version
+        run: echo "version=$(jq -r .version custom_components/home_tools/manifest.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Release anlegen (falls noch nicht vorhanden)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "Release $VERSION existiert bereits."
+            exit 0
+          fi
+          gh release create "$VERSION" \
+            --target "$GITHUB_SHA" \
+            --title "Home Tools $VERSION" \
+            --generate-notes
