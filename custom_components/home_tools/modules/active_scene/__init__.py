@@ -54,6 +54,10 @@ _LOGGER = logging.getLogger(__name__)
 
 RELOAD_DELAY = 2.0
 
+LIGHTS_OFF = "off"
+LIGHTS_ON = "on"
+LIGHTS_NONE = "none"
+
 
 class AreaTracker:
     """Hält die aktive Szene eines Bereichs."""
@@ -117,7 +121,10 @@ class AreaTracker:
         self._hold_until = None
 
         matching = [s for s in self.scenes if self.module.scene_matches(s)]
-        all_off = self.module.lights_all_off(self.lights)
+        lights = self.module.lights_status(self.lights)
+        # Lichter vorhanden und alle aus -> "Aus" (vor Szenen).
+        # Keine (erreichbaren) Lichter -> passende Szene, sonst ebenfalls "Aus".
+        all_off = lights == LIGHTS_OFF or (lights == LIGHTS_NONE and not matching)
         active = None
         if matching and not all_off:
             active = max(
@@ -302,15 +309,19 @@ class ActiveSceneModule(HomeToolsModule):
                 result[area_id].append(reg_entry.entity_id)
         return result
 
-    def lights_all_off(self, lights: list[str]) -> bool:
-        """True, wenn alle erreichbaren Lichter aus sind (mindestens eins erreichbar)."""
+    def lights_status(self, lights: list[str]) -> str:
+        """LIGHTS_OFF, LIGHTS_ON oder LIGHTS_NONE (keine erreichbaren Lichter)."""
+        if not self.off_state:
+            return LIGHTS_ON  # Funktion abgeschaltet
         known = [
             state.state
             for entity_id in lights
             if (state := self.hass.states.get(entity_id)) is not None
             and state.state not in UNAVAILABLE_STATES
         ]
-        return bool(known) and all(value == "off" for value in known)
+        if not known:
+            return LIGHTS_NONE
+        return LIGHTS_OFF if all(value == "off" for value in known) else LIGHTS_ON
 
     @callback
     def _async_add_sensors(self) -> None:

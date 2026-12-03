@@ -33,7 +33,7 @@
           "active_scene_debounce": "So lange nach einer Änderung warten, bevor neu bewertet wird.",
           "active_scene_settle_time": "Eine aktivierte Szene gilt so lange als aktiv, z. B. während Lichter überblenden.",
           "active_scene_area_fallback": "Greift nur, wenn alle Geräte der Szene im selben Bereich liegen.",
-          "active_scene_off_state": "Hat Vorrang vor Szenen. Zählt alle Lichter des Bereichs, nicht nur die aus Szenen."
+          "active_scene_off_state": "Hat Vorrang vor Szenen. Zählt alle Lichter des Bereichs. Ohne (erreichbare) Lichter erscheint der Text, wenn keine Szene passt."
         }
       }
     }

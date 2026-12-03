@@ -37,6 +37,7 @@ Voraussetzung: Home Assistant 2024.11 oder neuer.
 | Genau eine Szene passt | deren Name |
 | Mehrere Szenen passen | die zuletzt aktivierte (bei Gleichstand: die mit den meisten Entitäten) |
 | Alle Lichter im Raum sind aus | `Aus` (hat Vorrang vor Szenen; Text einstellbar, leer = abgeschaltet) |
+| Keine bzw. keine erreichbaren Lichter im Raum | passende Szene, sonst `Aus` |
 | Keine Szene passt | Text aus den Optionen (Standard „Keine“, leer = unbekannt) |
 | Szene wurde gerade aktiviert | sofort deren Name, nach der Einschwingzeit wird geprüft |
 
