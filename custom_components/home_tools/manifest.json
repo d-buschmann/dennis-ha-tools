@@ -1,13 +1,17 @@
 {
   "domain": "home_tools",
   "name": "Home Tools",
-  "codeowners": ["@d-buschmann"],
+  "codeowners": [
+    "@d-buschmann"
+  ],
   "config_flow": true,
-  "dependencies": ["scene"],
+  "dependencies": [
+    "scene"
+  ],
   "documentation": "https://github.com/d-buschmann/dennis-ha-tools",
   "integration_type": "service",
   "iot_class": "calculated",
   "issue_tracker": "https://github.com/d-buschmann/dennis-ha-tools/issues",
   "requirements": [],
-  "version": "0.4.0"
+  "version": "0.5.0"
 }

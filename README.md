@@ -36,6 +36,7 @@ Voraussetzung: Home Assistant 2024.11 oder neuer.
 |---|---|
 | Genau eine Szene passt | deren Name |
 | Mehrere Szenen passen | die zuletzt aktivierte (bei Gleichstand: die mit den meisten Entitäten) |
+| Alle Lichter im Raum sind aus | `Aus` (hat Vorrang vor Szenen; Text einstellbar, leer = abgeschaltet) |
 | Keine Szene passt | Text aus den Optionen (Standard „Keine“, leer = unbekannt) |
 | Szene wurde gerade aktiviert | sofort deren Name, nach der Einschwingzeit wird geprüft |
 
@@ -58,6 +59,7 @@ selbst neu.
 | Option | Standard | Bedeutung |
 |---|---|---|
 | Aktivierte Module | alle | Module an-/abschalten |
+| Text, wenn alle Lichter aus | `Aus` | leer lassen → Funktion aus |
 | Text ohne Szene | `Keine` | leer lassen → Zustand „unbekannt“ |
 | Toleranz | 2 % | erlaubte Abweichung je Wertebereich |
 | Entprellzeit | 1 s | Wartezeit nach einer Änderung |

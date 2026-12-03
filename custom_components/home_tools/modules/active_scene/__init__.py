@@ -59,12 +59,18 @@ class AreaTracker:
     """Hält die aktive Szene eines Bereichs."""
 
     def __init__(
-        self, module: ActiveSceneModule, area_id: str, scenes: list[SceneDefinition]
+        self,
+        module: ActiveSceneModule,
+        area_id: str,
+        scenes: list[SceneDefinition],
+        lights: list[str],
     ) -> None:
         self.module = module
         self.hass = module.hass
         self.area_id = area_id
         self.scenes = scenes
+        self.lights = lights
+        self.all_off = False
         self.active: SceneDefinition | None = None
         self.matching: list[SceneDefinition] = []
         self.last_activated: dict[str, datetime] = {}
@@ -99,7 +105,7 @@ class AreaTracker:
         self.last_activated[scene.entity_id] = when
         settle = float(self.module.option("settle_time"))
         self._hold_until = dt_util.utcnow() + timedelta(seconds=settle)
-        self._set(scene, self.matching if scene in self.matching else [scene])
+        self._set(scene, self.matching if scene in self.matching else [scene], False)
         self.schedule_evaluate(settle)
 
     @callback
@@ -111,8 +117,9 @@ class AreaTracker:
         self._hold_until = None
 
         matching = [s for s in self.scenes if self.module.scene_matches(s)]
+        all_off = self.module.lights_all_off(self.lights)
         active = None
-        if matching:
+        if matching and not all_off:
             active = max(
                 matching,
                 key=lambda s: (
@@ -122,12 +129,16 @@ class AreaTracker:
                     len(s.targets),
                 ),
             )
-        self._set(active, matching)
+        self._set(active, matching, all_off)
 
     @callback
-    def _set(self, active: SceneDefinition | None, matching: list[SceneDefinition]) -> None:
-        changed = active is not self.active or matching != self.matching
-        self.active, self.matching = active, matching
+    def _set(
+        self, active: SceneDefinition | None, matching: list[SceneDefinition], all_off: bool
+    ) -> None:
+        changed = (
+            active is not self.active or matching != self.matching or all_off != self.all_off
+        )
+        self.active, self.matching, self.all_off = active, matching, all_off
         if changed:
             for listener in list(self._listeners):
                 listener()
@@ -146,6 +157,7 @@ class ActiveSceneModule(HomeToolsModule):
     name = "Aktive Szene pro Raum"
     platforms = (Platform.SENSOR,)
     default_options = {
+        "off_state": "Aus",
         "no_scene_state": "Keine",
         "tolerance": 2.0,
         "debounce": 1.0,
@@ -185,6 +197,10 @@ class ActiveSceneModule(HomeToolsModule):
 
         return {
             vol.Optional(
+                cls.opt_key("off_state"),
+                description={"suggested_value": current("off_state")},
+            ): TextSelector(),
+            vol.Optional(
                 cls.opt_key("no_scene_state"),
                 description={"suggested_value": current("no_scene_state")},
             ): TextSelector(),
@@ -204,6 +220,7 @@ class ActiveSceneModule(HomeToolsModule):
     def process_options(cls, user_input: dict[str, Any]) -> dict[str, Any]:
         # Leeres Textfeld wird vom Frontend weggelassen -> bewusst "leer" speichern.
         user_input.setdefault(cls.opt_key("no_scene_state"), "")
+        user_input.setdefault(cls.opt_key("off_state"), "")
         return user_input
 
     # ---- Lebenszyklus -----------------------------------------------------
@@ -247,11 +264,16 @@ class ActiveSceneModule(HomeToolsModule):
             else:
                 _LOGGER.debug("Szene %s ist keinem Bereich zugeordnet", scene.entity_id)
 
-        self.trackers = {aid: AreaTracker(self, aid, sc) for aid, sc in by_area.items()}
+        lights = self._lights_by_area(set(by_area)) if self.off_state else {}
+        self.trackers = {
+            aid: AreaTracker(self, aid, sc, lights.get(aid, [])) for aid, sc in by_area.items()
+        }
         for area_id, area_scenes in by_area.items():
             for scene in area_scenes:
                 for member in scene.targets:
                     self._member_areas[member].add(area_id)
+            for light in lights.get(area_id, []):
+                self._member_areas[light].add(area_id)
 
         for tracker in self.trackers.values():
             tracker.evaluate()
@@ -262,6 +284,33 @@ class ActiveSceneModule(HomeToolsModule):
         self.ready.set()
         if self._add_entities:
             self._async_add_sensors()
+
+    @callback
+    def _lights_by_area(self, area_ids: set[str]) -> dict[str, list[str]]:
+        """Alle aktiven Licht-Entitäten je Bereich (eigener oder Geräte-Bereich)."""
+        ent_reg = er.async_get(self.hass)
+        dev_reg = dr.async_get(self.hass)
+        result: dict[str, list[str]] = defaultdict(list)
+        for reg_entry in ent_reg.entities.values():
+            if reg_entry.domain != "light" or reg_entry.disabled_by is not None:
+                continue
+            area_id = reg_entry.area_id
+            if area_id is None and reg_entry.device_id:
+                device = dev_reg.async_get(reg_entry.device_id)
+                area_id = device.area_id if device else None
+            if area_id in area_ids:
+                result[area_id].append(reg_entry.entity_id)
+        return result
+
+    def lights_all_off(self, lights: list[str]) -> bool:
+        """True, wenn alle erreichbaren Lichter aus sind (mindestens eins erreichbar)."""
+        known = [
+            state.state
+            for entity_id in lights
+            if (state := self.hass.states.get(entity_id)) is not None
+            and state.state not in UNAVAILABLE_STATES
+        ]
+        return bool(known) and all(value == "off" for value in known)
 
     @callback
     def _async_add_sensors(self) -> None:
@@ -330,6 +379,10 @@ class ActiveSceneModule(HomeToolsModule):
         return True
 
     @property
+    def off_state(self) -> str | None:
+        return str(self.option("off_state")) or None
+
+    @property
     def no_scene_state(self) -> str | None:
         return str(self.option("no_scene_state")) or None
 
@@ -362,13 +415,14 @@ class ActiveSceneModule(HomeToolsModule):
         data = event.data
         entity_id: str = data.get("entity_id", "")
         is_scene = entity_id.startswith(f"{SCENE_DOMAIN}.")
+        is_light = entity_id.startswith("light.")
         if data.get("action") in ("create", "remove"):
-            if is_scene:
+            if is_scene or (is_light and self.off_state):
                 self._structure_changed(event)
             return
         changes = data.get("changes", {})
-        if ("area_id" in changes or "device_id" in changes) and (
-            is_scene or entity_id in self._member_areas
+        if ("area_id" in changes or "device_id" in changes or "disabled_by" in changes) and (
+            is_scene or entity_id in self._member_areas or (is_light and self.off_state)
         ):
             self._structure_changed(event)
 

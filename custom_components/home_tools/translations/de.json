@@ -19,6 +19,7 @@
         "title": "Home Tools – Einstellungen",
         "data": {
           "modules": "Aktivierte Module",
+          "active_scene_off_state": "Text, wenn alle Lichter im Raum aus sind (leer = abgeschaltet)",
           "active_scene_no_scene_state": "Text, wenn keine Szene aktiv ist (leer = unbekannt)",
           "active_scene_tolerance": "Toleranz",
           "active_scene_debounce": "Entprellzeit",
@@ -31,7 +32,8 @@
           "active_scene_tolerance": "Erlaubte Abweichung in Prozent, z. B. bei Helligkeit oder Farbe.",
           "active_scene_debounce": "So lange nach einer Änderung warten, bevor neu bewertet wird.",
           "active_scene_settle_time": "Eine aktivierte Szene gilt so lange als aktiv, z. B. während Lichter überblenden.",
-          "active_scene_area_fallback": "Greift nur, wenn alle Geräte der Szene im selben Bereich liegen."
+          "active_scene_area_fallback": "Greift nur, wenn alle Geräte der Szene im selben Bereich liegen.",
+          "active_scene_off_state": "Hat Vorrang vor Szenen. Zählt alle Lichter des Bereichs, nicht nur die aus Szenen."
         }
       }
     }

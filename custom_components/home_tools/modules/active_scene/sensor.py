@@ -42,12 +42,16 @@ class ActiveSceneSensor(SensorEntity):
 
     @property
     def native_value(self) -> str | None:
+        if self._tracker.all_off and self._module.off_state:
+            return self._module.off_state
         if self._tracker.active:
             return self._tracker.active.name
         return self._module.no_scene_state
 
     @property
     def icon(self) -> str:
+        if self._tracker.all_off and self._module.off_state:
+            return "mdi:lightbulb-off-outline"
         return "mdi:palette" if self._tracker.active else "mdi:palette-outline"
 
     @property
@@ -59,5 +63,7 @@ class ActiveSceneSensor(SensorEntity):
             "last_activated": last.isoformat() if last else None,
             "matching_scenes": [s.name for s in self._tracker.matching],
             "available_scenes": [s.name for s in self._tracker.scenes],
+            "all_lights_off": self._tracker.all_off,
+            "lights": self._tracker.lights,
             "area_id": self._tracker.area_id,
         }
