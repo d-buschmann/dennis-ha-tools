@@ -1,0 +1,46 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Room Scenes",
+        "description": "Shows the active scene for every area that has scenes.",
+        "data": {
+          "modules": "Modules"
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Room Scenes is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Room Scenes options",
+        "data": {
+          "modules": "Enabled modules",
+          "active_scene_no_scene_state": "Text when no scene is active (empty = unknown)",
+          "active_scene_tolerance": "Tolerance",
+          "active_scene_debounce": "Debounce time",
+          "active_scene_settle_time": "Settle time after activation",
+          "active_scene_ignore_unavailable": "Ignore unavailable entities",
+          "active_scene_ignore_attributes": "Compare on/off state only",
+          "active_scene_area_fallback": "Use the devices' area if the scene has none"
+        },
+        "data_description": {
+          "active_scene_tolerance": "Allowed deviation in percent, e.g. for brightness or colour.",
+          "active_scene_debounce": "Wait this long after a change before re-evaluating.",
+          "active_scene_settle_time": "An activated scene counts as active for this long, e.g. while lights fade.",
+          "active_scene_area_fallback": "Only applies when all devices of the scene are in the same area."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "active_scene": {
+        "name": "Active scene"
+      }
+    }
+  }
+}

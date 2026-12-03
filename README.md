@@ -1,0 +1,88 @@
+# Raumszenen (Home Assistant)
+
+Zeigt pro Raum (Bereich) die gerade aktive Szene an. Für jeden Bereich mit
+mindestens einer Szene entsteht ein Gerät mit dem Sensor **Aktive Szene**,
+z. B. `sensor.wohnzimmer_aktive_szene` → `Fernsehabend`.
+
+Die Erkennung funktioniert wie bei Stateful Scenes: Eine Szene gilt als aktiv,
+wenn alle ihre Entitäten den gespeicherten Zustand haben (mit Toleranz bei
+Helligkeit, Farbe, Position, Lautstärke …).
+
+## Installation
+
+1. Ordner `custom_components/room_scenes` nach `/config/custom_components/` kopieren
+   (oder das Repository in HACS als benutzerdefiniertes Repository hinzufügen).
+2. Home Assistant neu starten.
+3. *Einstellungen → Geräte & Dienste → Integration hinzufügen → Raumszenen*.
+4. Einstellungen später über **Konfigurieren** an der Integration.
+
+Voraussetzung: Home Assistant 2024.11 oder neuer.
+
+## So entscheidet der Sensor
+
+| Situation | Anzeige |
+|---|---|
+| Genau eine Szene passt | deren Name |
+| Mehrere Szenen passen | die zuletzt aktivierte (bei Gleichstand: die mit den meisten Entitäten) |
+| Keine Szene passt | Text aus den Optionen (Standard „Keine“, leer = unbekannt) |
+| Szene wurde gerade aktiviert | sofort deren Name, nach der Einschwingzeit wird geprüft |
+
+**Raum einer Szene:** Bereich der `scene.*`-Entität. Ist keiner gesetzt und
+liegen alle Geräte der Szene im selben Bereich, wird dieser genommen
+(abschaltbar).
+
+**Welche Szenen:** alle Szenen aus Home Assistant selbst (`scenes.yaml`,
+Szenen-Editor, Packages). Szenen anderer Integrationen (z. B. Hue-Szenen)
+haben keinen gespeicherten Soll-Zustand und werden übersprungen.
+
+Ändern sich Szenen, Bereiche oder Zuordnungen, lädt sich die Integration
+selbst neu.
+
+**Attribute des Sensors:** `scene_entity_id`, `last_activated`,
+`matching_scenes`, `available_scenes`, `area_id`.
+
+## Optionen
+
+| Option | Standard | Bedeutung |
+|---|---|---|
+| Aktivierte Module | alle | Module an-/abschalten |
+| Text ohne Szene | `Keine` | leer lassen → Zustand „unbekannt“ |
+| Toleranz | 2 % | erlaubte Abweichung je Wertebereich |
+| Entprellzeit | 1 s | Wartezeit nach einer Änderung |
+| Einschwingzeit | 3 s | Szene gilt nach Aktivierung so lange als aktiv |
+| Nicht verfügbare ignorieren | aus | `unavailable` blockiert die Szene nicht |
+| Nur Ein/Aus vergleichen | aus | Attribute ignorieren |
+| Bereich der Geräte nutzen | an | siehe oben |
+
+## Aufbau und neue Module
+
+```
+custom_components/room_scenes/
+├── __init__.py          # Kern: lädt Module, leitet Plattformen weiter, räumt leere Geräte auf
+├── config_flow.py       # Einrichtung + Optionsmenü (aus allen Modulen zusammengesetzt)
+├── sensor.py            # Plattform sammelt Sensoren aller Module ein
+├── core/
+│   ├── module.py        # Basisklasse RoomScenesModule
+│   └── devices.py       # gemeinsames Raum-Gerät pro Bereich
+└── modules/
+    ├── __init__.py      # MODULES-Register
+    └── active_scene/    # Modul "Aktive Szene pro Raum"
+        ├── __init__.py  # Modul + AreaTracker (Events, Entprellen, Auswahl)
+        ├── matcher.py   # Vergleich Soll/Ist (ohne HA-Abhängigkeiten)
+        ├── scene_store.py
+        └── sensor.py
+```
+
+Neues Modul hinzufügen:
+
+1. Ordner `modules/<name>/` anlegen, Klasse von `RoomScenesModule` ableiten
+   (`key`, `name`, `platforms`, `default_options`, `async_setup`,
+   `async_setup_platform`).
+2. In `modules/__init__.py` in `MODULES` eintragen.
+3. Optionsfelder über `options_schema` liefern und in `strings.json` sowie
+   `translations/*.json` beschriften (Schlüssel `<modul>_<option>`).
+4. Für eine neue Plattform (z. B. `select`, `switch`) eine Datei wie
+   `sensor.py` im Hauptordner anlegen – sie ruft nur
+   `module.async_setup_platform(...)` auf.
+5. Entitäten mit `area_device_info(...)` an das Raum-Gerät hängen, damit alles
+   eines Raums auf einem Gerät landet.

@@ -1,0 +1,46 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Raumszenen",
+        "description": "Zeigt für jeden Bereich mit Szenen die aktive Szene an.",
+        "data": {
+          "modules": "Module"
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Raumszenen ist bereits eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Raumszenen – Einstellungen",
+        "data": {
+          "modules": "Aktivierte Module",
+          "active_scene_no_scene_state": "Text, wenn keine Szene aktiv ist (leer = unbekannt)",
+          "active_scene_tolerance": "Toleranz",
+          "active_scene_debounce": "Entprellzeit",
+          "active_scene_settle_time": "Einschwingzeit nach Aktivierung",
+          "active_scene_ignore_unavailable": "Nicht verfügbare Entitäten ignorieren",
+          "active_scene_ignore_attributes": "Nur Ein/Aus-Zustand vergleichen",
+          "active_scene_area_fallback": "Bereich der Geräte nutzen, wenn die Szene keinen hat"
+        },
+        "data_description": {
+          "active_scene_tolerance": "Erlaubte Abweichung in Prozent, z. B. bei Helligkeit oder Farbe.",
+          "active_scene_debounce": "So lange nach einer Änderung warten, bevor neu bewertet wird.",
+          "active_scene_settle_time": "Eine aktivierte Szene gilt so lange als aktiv, z. B. während Lichter überblenden.",
+          "active_scene_area_fallback": "Greift nur, wenn alle Geräte der Szene im selben Bereich liegen."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "active_scene": {
+        "name": "Aktive Szene"
+      }
+    }
+  }
+}

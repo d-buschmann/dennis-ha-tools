@@ -1,0 +1,378 @@
+"""Modul "Aktive Szene pro Raum".
+
+Pro Bereich mit mindestens einer Szene entsteht ein Raum-Gerät mit dem Sensor
+"Aktive Szene". Ablauf (angelehnt an Stateful Scenes):
+
+* Ändert sich eine Entität, die in einer Szene vorkommt, wird der Raum nach
+  der Entprellzeit neu bewertet.
+* Wird eine Szene aktiviert (der Zustand einer scene.*-Entität ist der
+  Zeitpunkt der letzten Aktivierung), gilt sie für die Einschwingzeit als
+  aktiv – so flackert der Sensor nicht, während Lichter noch überblenden.
+* Passen mehrere Szenen, gewinnt die zuletzt aktivierte; bei Gleichstand die
+  mit den meisten Entitäten.
+* Ändern sich Szenen, Bereiche oder Zuordnungen, lädt sich die Integration
+  automatisch neu.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections import defaultdict
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.const import Platform
+from homeassistant.core import Event, HomeAssistant, State, callback
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_state_added_domain,
+    async_track_state_change_event,
+    async_track_state_removed_domain,
+)
+from homeassistant.helpers.selector import (
+    BooleanSelector,
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
+    TextSelector,
+)
+from homeassistant.helpers.start import async_at_started
+from homeassistant.util import dt as dt_util
+
+from ...core.module import RoomScenesModule
+from .matcher import UNAVAILABLE_STATES, MatchOptions, entity_matches
+from .scene_store import SCENE_DOMAIN, SceneDefinition, async_load_scenes
+
+_LOGGER = logging.getLogger(__name__)
+
+RELOAD_DELAY = 2.0
+
+
+class AreaTracker:
+    """Hält die aktive Szene eines Bereichs."""
+
+    def __init__(
+        self, module: ActiveSceneModule, area_id: str, scenes: list[SceneDefinition]
+    ) -> None:
+        self.module = module
+        self.hass = module.hass
+        self.area_id = area_id
+        self.scenes = scenes
+        self.active: SceneDefinition | None = None
+        self.matching: list[SceneDefinition] = []
+        self.last_activated: dict[str, datetime] = {}
+        self._listeners: list[Callable[[], None]] = []
+        self._cancel_eval: Callable[[], None] | None = None
+        self._hold_until: datetime | None = None
+
+        for scene in scenes:
+            state = self.hass.states.get(scene.entity_id)
+            if state and (when := dt_util.parse_datetime(state.state)):
+                self.last_activated[scene.entity_id] = when
+
+    @callback
+    def add_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
+        self._listeners.append(listener)
+        return lambda: self._listeners.remove(listener)
+
+    @callback
+    def schedule_evaluate(self, delay: float) -> None:
+        if self._cancel_eval:
+            self._cancel_eval()
+        self._cancel_eval = async_call_later(self.hass, max(delay, 0), self._evaluate_later)
+
+    @callback
+    def _evaluate_later(self, _now: datetime) -> None:
+        self._cancel_eval = None
+        self.evaluate()
+
+    @callback
+    def scene_activated(self, scene: SceneDefinition, when: datetime) -> None:
+        """Szene wurde aktiviert: sofort anzeigen, nach Einschwingzeit prüfen."""
+        self.last_activated[scene.entity_id] = when
+        settle = float(self.module.option("settle_time"))
+        self._hold_until = dt_util.utcnow() + timedelta(seconds=settle)
+        self._set(scene, self.matching if scene in self.matching else [scene])
+        self.schedule_evaluate(settle)
+
+    @callback
+    def evaluate(self) -> None:
+        now = dt_util.utcnow()
+        if self._hold_until and now < self._hold_until:
+            self.schedule_evaluate((self._hold_until - now).total_seconds())
+            return
+        self._hold_until = None
+
+        matching = [s for s in self.scenes if self.module.scene_matches(s)]
+        active = None
+        if matching:
+            active = max(
+                matching,
+                key=lambda s: (
+                    self.last_activated[s.entity_id].timestamp()
+                    if s.entity_id in self.last_activated
+                    else 0.0,
+                    len(s.targets),
+                ),
+            )
+        self._set(active, matching)
+
+    @callback
+    def _set(self, active: SceneDefinition | None, matching: list[SceneDefinition]) -> None:
+        changed = active is not self.active or matching != self.matching
+        self.active, self.matching = active, matching
+        if changed:
+            for listener in list(self._listeners):
+                listener()
+
+    @callback
+    def shutdown(self) -> None:
+        if self._cancel_eval:
+            self._cancel_eval()
+            self._cancel_eval = None
+
+
+class ActiveSceneModule(RoomScenesModule):
+    """Aktive Szene pro Raum als Sensor."""
+
+    key = "active_scene"
+    name = "Aktive Szene pro Raum"
+    platforms = (Platform.SENSOR,)
+    default_options = {
+        "no_scene_state": "Keine",
+        "tolerance": 2.0,
+        "debounce": 1.0,
+        "settle_time": 3.0,
+        "ignore_unavailable": False,
+        "ignore_attributes": False,
+        "area_fallback": True,
+    }
+
+    def __init__(self, hass: HomeAssistant, entry: Any) -> None:
+        super().__init__(hass, entry)
+        self.trackers: dict[str, AreaTracker] = {}
+        self._scenes: dict[str, SceneDefinition] = {}
+        self._member_areas: dict[str, set[str]] = defaultdict(set)
+        self._add_entities: AddEntitiesCallback | None = None
+        self._entities_added = False
+        self._cancel_reload: Callable[[], None] | None = None
+        self._match_opts = MatchOptions()
+
+    # ---- Konfigurationsmenü ----------------------------------------------
+
+    @classmethod
+    def options_schema(cls, options: dict[str, Any]) -> dict[Any, Any]:
+        def current(key: str) -> Any:
+            return options.get(cls.opt_key(key), cls.default_options[key])
+
+        def number(minimum: float, maximum: float, step: float, unit: str) -> NumberSelector:
+            return NumberSelector(
+                NumberSelectorConfig(
+                    min=minimum,
+                    max=maximum,
+                    step=step,
+                    unit_of_measurement=unit,
+                    mode=NumberSelectorMode.BOX,
+                )
+            )
+
+        return {
+            vol.Optional(
+                cls.opt_key("no_scene_state"),
+                description={"suggested_value": current("no_scene_state")},
+            ): TextSelector(),
+            vol.Required(cls.opt_key("tolerance"), default=current("tolerance")): number(0, 25, 0.5, "%"),
+            vol.Required(cls.opt_key("debounce"), default=current("debounce")): number(0, 30, 0.5, "s"),
+            vol.Required(cls.opt_key("settle_time"), default=current("settle_time")): number(0, 60, 0.5, "s"),
+            vol.Required(
+                cls.opt_key("ignore_unavailable"), default=current("ignore_unavailable")
+            ): BooleanSelector(),
+            vol.Required(
+                cls.opt_key("ignore_attributes"), default=current("ignore_attributes")
+            ): BooleanSelector(),
+            vol.Required(cls.opt_key("area_fallback"), default=current("area_fallback")): BooleanSelector(),
+        }
+
+    @classmethod
+    def process_options(cls, user_input: dict[str, Any]) -> dict[str, Any]:
+        # Leeres Textfeld wird vom Frontend weggelassen -> bewusst "leer" speichern.
+        user_input.setdefault(cls.opt_key("no_scene_state"), "")
+        return user_input
+
+    # ---- Lebenszyklus -----------------------------------------------------
+
+    async def async_setup(self) -> None:
+        self._match_opts = MatchOptions(
+            tolerance=float(self.option("tolerance")),
+            ignore_attributes=bool(self.option("ignore_attributes")),
+            ignore_unavailable=bool(self.option("ignore_unavailable")),
+        )
+        # Szenen stehen erst nach dem HA-Start sicher vollständig bereit.
+        self.async_on_unload(async_at_started(self.hass, self._async_build))
+
+    async def async_unload(self) -> None:
+        for tracker in self.trackers.values():
+            tracker.shutdown()
+        if self._cancel_reload:
+            self._cancel_reload()
+            self._cancel_reload = None
+        await super().async_unload()
+
+    async def async_setup_platform(
+        self, platform: Platform, async_add_entities: AddEntitiesCallback
+    ) -> None:
+        if platform is not Platform.SENSOR:
+            return
+        self._add_entities = async_add_entities
+        if self.ready.is_set():
+            self._async_add_sensors()
+
+    # ---- Aufbau -----------------------------------------------------------
+
+    async def _async_build(self, hass: HomeAssistant) -> None:
+        scenes = await async_load_scenes(hass, bool(self.option("area_fallback")))
+        self._scenes = {s.entity_id: s for s in scenes}
+
+        by_area: dict[str, list[SceneDefinition]] = defaultdict(list)
+        for scene in scenes:
+            if scene.area_id:
+                by_area[scene.area_id].append(scene)
+            else:
+                _LOGGER.debug("Szene %s ist keinem Bereich zugeordnet", scene.entity_id)
+
+        self.trackers = {aid: AreaTracker(self, aid, sc) for aid, sc in by_area.items()}
+        for area_id, area_scenes in by_area.items():
+            for scene in area_scenes:
+                for member in scene.targets:
+                    self._member_areas[member].add(area_id)
+
+        for tracker in self.trackers.values():
+            tracker.evaluate()
+
+        self._remove_stale_entities()
+        self._register_listeners(hass)
+
+        self.ready.set()
+        if self._add_entities:
+            self._async_add_sensors()
+
+    @callback
+    def _async_add_sensors(self) -> None:
+        if self._entities_added or self._add_entities is None:
+            return
+        from .sensor import ActiveSceneSensor  # noqa: PLC0415
+
+        self._entities_added = True
+        self._add_entities(
+            ActiveSceneSensor(self, tracker) for tracker in self.trackers.values()
+        )
+
+    @callback
+    def _remove_stale_entities(self) -> None:
+        ent_reg = er.async_get(self.hass)
+        prefix = self.unique_id("")
+        valid = {self.unique_id(area_id) for area_id in self.trackers}
+        for reg_entry in er.async_entries_for_config_entry(ent_reg, self.entry.entry_id):
+            if reg_entry.unique_id.startswith(prefix) and reg_entry.unique_id not in valid:
+                ent_reg.async_remove(reg_entry.entity_id)
+
+    @callback
+    def _register_listeners(self, hass: HomeAssistant) -> None:
+        if self._member_areas:
+            self.async_on_unload(
+                async_track_state_change_event(hass, list(self._member_areas), self._member_changed)
+            )
+        if self._scenes:
+            self.async_on_unload(
+                async_track_state_change_event(hass, list(self._scenes), self._scene_changed)
+            )
+        self.async_on_unload(async_track_state_added_domain(hass, SCENE_DOMAIN, self._structure_changed))
+        self.async_on_unload(async_track_state_removed_domain(hass, SCENE_DOMAIN, self._structure_changed))
+        self.async_on_unload(hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, self._entity_registry_changed))
+        self.async_on_unload(hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, self._device_registry_changed))
+        self.async_on_unload(hass.bus.async_listen(ar.EVENT_AREA_REGISTRY_UPDATED, self._structure_changed))
+
+    # ---- Auswertung -------------------------------------------------------
+
+    def scene_matches(self, scene: SceneDefinition) -> bool:
+        for entity_id, target in scene.targets.items():
+            current: State | None = self.hass.states.get(entity_id)
+            if not entity_matches(
+                entity_id.split(".", 1)[0],
+                target.state,
+                target.attributes,
+                current.state if current else None,
+                current.attributes if current else {},
+                self._match_opts,
+            ):
+                return False
+        return True
+
+    @property
+    def no_scene_state(self) -> str | None:
+        return str(self.option("no_scene_state")) or None
+
+    # ---- Ereignisse -------------------------------------------------------
+
+    @callback
+    def _member_changed(self, event: Event) -> None:
+        debounce = float(self.option("debounce"))
+        for area_id in self._member_areas.get(event.data["entity_id"], ()):
+            if tracker := self.trackers.get(area_id):
+                tracker.schedule_evaluate(debounce)
+
+    @callback
+    def _scene_changed(self, event: Event) -> None:
+        old: State | None = event.data.get("old_state")
+        new: State | None = event.data.get("new_state")
+        if old is None or new is None or old.state == new.state:
+            return
+        if new.state in UNAVAILABLE_STATES:
+            return
+        scene = self._scenes.get(new.entity_id)
+        if scene is None or scene.area_id is None:
+            return
+        when = dt_util.parse_datetime(new.state) or dt_util.utcnow()
+        if tracker := self.trackers.get(scene.area_id):
+            tracker.scene_activated(scene, when)
+
+    @callback
+    def _entity_registry_changed(self, event: Event) -> None:
+        data = event.data
+        entity_id: str = data.get("entity_id", "")
+        is_scene = entity_id.startswith(f"{SCENE_DOMAIN}.")
+        if data.get("action") in ("create", "remove"):
+            if is_scene:
+                self._structure_changed(event)
+            return
+        changes = data.get("changes", {})
+        if ("area_id" in changes or "device_id" in changes) and (
+            is_scene or entity_id in self._member_areas
+        ):
+            self._structure_changed(event)
+
+    @callback
+    def _device_registry_changed(self, event: Event) -> None:
+        if event.data.get("action") == "update" and "area_id" in event.data.get("changes", {}):
+            self._structure_changed(event)
+
+    @callback
+    def _structure_changed(self, _event: Event | None = None) -> None:
+        """Szenen/Bereiche geändert: Integration gebündelt neu laden."""
+        if self._cancel_reload:
+            self._cancel_reload()
+
+        @callback
+        def _reload(_now: datetime) -> None:
+            self._cancel_reload = None
+            _LOGGER.debug("Szenen oder Bereiche geändert – lade neu")
+            self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
+
+        self._cancel_reload = async_call_later(self.hass, RELOAD_DELAY, _reload)

@@ -1,0 +1,13 @@
+{
+  "domain": "room_scenes",
+  "name": "Raumszenen",
+  "codeowners": ["@d-buschmann"],
+  "config_flow": true,
+  "dependencies": ["scene"],
+  "documentation": "https://github.com/d-buschmann/dennis-ha-tools",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/d-buschmann/dennis-ha-tools/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}
