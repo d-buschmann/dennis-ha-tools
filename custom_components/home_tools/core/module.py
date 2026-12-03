@@ -5,7 +5,7 @@ Der Kern lädt alle aktivierten Module, leitet die Plattformen weiter, die sie
 brauchen, und baut aus ihren Optionsfeldern das Konfigurationsmenü.
 
 Ein neues Modul:
-1. Unterordner in ``modules/`` anlegen und eine Klasse von ``MeineToolsModule``
+1. Unterordner in ``modules/`` anlegen und eine Klasse von ``HomeToolsModule``
    ableiten.
 2. Klasse in ``modules/__init__.py`` in ``MODULES`` eintragen.
 3. Optionsfelder in ``options_schema`` liefern und in den Übersetzungen
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
 
 
-class MeineToolsModule(ABC):
+class HomeToolsModule(ABC):
     """Basisklasse aller Module."""
 
     #: Eindeutiger Schlüssel, zugleich Präfix für Optionen und unique_ids.

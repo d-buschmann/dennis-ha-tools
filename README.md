@@ -1,6 +1,6 @@
-# Meine Tools (Home Assistant)
+# Home Tools (Home Assistant)
 
-<img src="custom_components/meine_tools/brand/icon.png" alt="Meine Tools Icon" width="96">
+<img src="custom_components/home_tools/brand/icon.png" alt="Home Tools Icon" width="96">
 
 Modulare Sammlung eigener Funktionen für Home Assistant. Module lassen sich
 im Optionsmenü einzeln an- und abschalten.
@@ -21,10 +21,10 @@ Helligkeit, Farbe, Position, Lautstärke …).
 
 ## Installation
 
-1. Ordner `custom_components/meine_tools` nach `/config/custom_components/` kopieren
+1. Ordner `custom_components/home_tools` nach `/config/custom_components/` kopieren
    (oder das Repository in HACS als benutzerdefiniertes Repository hinzufügen).
 2. Home Assistant neu starten.
-3. *Einstellungen → Geräte & Dienste → Integration hinzufügen → Meine Tools*.
+3. *Einstellungen → Geräte & Dienste → Integration hinzufügen → Home Tools*.
 4. Einstellungen später über **Konfigurieren** an der Integration.
 
 Voraussetzung: Home Assistant 2024.11 oder neuer.
@@ -68,12 +68,12 @@ selbst neu.
 ## Aufbau und neue Module
 
 ```
-custom_components/meine_tools/
+custom_components/home_tools/
 ├── __init__.py          # Kern: lädt Module, leitet Plattformen weiter, räumt leere Geräte auf
 ├── config_flow.py       # Einrichtung + Optionsmenü (aus allen Modulen zusammengesetzt)
 ├── sensor.py            # Plattform sammelt Sensoren aller Module ein
 ├── core/
-│   ├── module.py        # Basisklasse MeineToolsModule
+│   ├── module.py        # Basisklasse HomeToolsModule
 │   └── devices.py       # gemeinsames Raum-Gerät pro Bereich
 └── modules/
     ├── __init__.py      # MODULES-Register
@@ -86,7 +86,7 @@ custom_components/meine_tools/
 
 Neues Modul hinzufügen:
 
-1. Ordner `modules/<name>/` anlegen, Klasse von `MeineToolsModule` ableiten
+1. Ordner `modules/<name>/` anlegen, Klasse von `HomeToolsModule` ableiten
    (`key`, `name`, `platforms`, `default_options`, `async_setup`,
    `async_setup_platform`).
 2. In `modules/__init__.py` in `MODULES` eintragen.
@@ -107,5 +107,5 @@ Neue Versionen werden in HACS als Update angezeigt:
   Version `version` in `manifest.json` erhöhen und ein Release mit dem Tag
   `vX.Y.Z` anlegen.
 
-Das Icon liegt in `custom_components/meine_tools/brand/` und wird ab
+Das Icon liegt in `custom_components/home_tools/brand/` und wird ab
 Home Assistant 2026.3 automatisch angezeigt.

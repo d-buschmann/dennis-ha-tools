@@ -46,7 +46,7 @@ from homeassistant.helpers.selector import (
 from homeassistant.helpers.start import async_at_started
 from homeassistant.util import dt as dt_util
 
-from ...core.module import MeineToolsModule
+from ...core.module import HomeToolsModule
 from .matcher import UNAVAILABLE_STATES, MatchOptions, entity_matches
 from .scene_store import SCENE_DOMAIN, SceneDefinition, async_load_scenes
 
@@ -139,7 +139,7 @@ class AreaTracker:
             self._cancel_eval = None
 
 
-class ActiveSceneModule(MeineToolsModule):
+class ActiveSceneModule(HomeToolsModule):
     """Aktive Szene pro Raum als Sensor."""
 
     key = "active_scene"

@@ -1,7 +1,7 @@
 """Einrichtung und Optionsmenü.
 
 Das Optionsmenü setzt sich aus der Modulauswahl und den Feldern aller Module
-zusammen (``MeineToolsModule.options_schema``). Neue Module bringen ihre
+zusammen (``HomeToolsModule.options_schema``). Neue Module bringen ihre
 Einstellungen also automatisch mit.
 """
 
@@ -39,7 +39,7 @@ def _modules_selector() -> SelectSelector:
     )
 
 
-class MeineToolsConfigFlow(ConfigFlow, domain=DOMAIN):
+class HomeToolsConfigFlow(ConfigFlow, domain=DOMAIN):
     """Einrichtung über die UI."""
 
     VERSION = 1
@@ -63,11 +63,11 @@ class MeineToolsConfigFlow(ConfigFlow, domain=DOMAIN):
 
     @staticmethod
     @callback
-    def async_get_options_flow(config_entry: ConfigEntry) -> MeineToolsOptionsFlow:
-        return MeineToolsOptionsFlow()
+    def async_get_options_flow(config_entry: ConfigEntry) -> HomeToolsOptionsFlow:
+        return HomeToolsOptionsFlow()
 
 
-class MeineToolsOptionsFlow(OptionsFlow):
+class HomeToolsOptionsFlow(OptionsFlow):
     """Optionsmenü (Zahnrad bzw. "Konfigurieren" in der Integration)."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:

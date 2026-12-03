@@ -9,12 +9,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 if TYPE_CHECKING:
-    from . import MeineToolsConfigEntry
+    from . import HomeToolsConfigEntry
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: MeineToolsConfigEntry,
+    entry: HomeToolsConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Sensoren der Module hinzufügen."""

@@ -2,7 +2,7 @@
   "config": {
     "step": {
       "user": {
-        "title": "Meine Tools",
+        "title": "Home Tools",
         "description": "Eigene Funktionen für Home Assistant. Wähle die Module, die du nutzen willst.",
         "data": {
           "modules": "Module"
@@ -10,13 +10,13 @@
       }
     },
     "abort": {
-      "single_instance_allowed": "Meine Tools ist bereits eingerichtet."
+      "single_instance_allowed": "Home Tools ist bereits eingerichtet."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Meine Tools – Einstellungen",
+        "title": "Home Tools – Einstellungen",
         "data": {
           "modules": "Aktivierte Module",
           "active_scene_no_scene_state": "Text, wenn keine Szene aktiv ist (leer = unbekannt)",
