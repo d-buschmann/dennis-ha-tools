@@ -47,3 +47,21 @@ def test_day_runs():
     out = day_runs(recs, 10, now)
     assert out["2026-12-07"] == ["m", "v"]
     assert out["2026-12-05"] == ["b"]
+
+
+def test_progress_gleitend():
+    tr = t.RunTracker("vacuum.x", True, 60)
+    tr.set_job({"flur", "kuche"})
+    tr.state_changed("cleaning", 0)
+    tr.room_changed("flur", 0)
+    exp = {"flur": 600, "kuche": 600}
+    assert tr.progress(exp, 300) == 25          # Flur halb fertig, Küche offen
+    tr.room_changed("kuche", 600)                # Flur verlassen -> voll
+    assert tr.progress(exp, 600) == 50
+    assert tr.progress(exp, 6000) == 98          # Küche max. 95 % bis zum Verlassen
+
+
+def test_expected_durations():
+    R = t.CleanRecord
+    recs = {"flur": [R("flur", 1, 300, "v", "r", True), R("flur", 2, 500, "v", "r", True), R("flur", 3, 900, "v", "other", True)]}
+    assert t.expected_durations(recs, "r") == {"flur": 400}

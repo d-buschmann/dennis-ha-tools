@@ -325,6 +325,8 @@ class VacuumModule(HomeToolsModule):
         for robot in self.robots.values():
             self._start_tracking(robot)
         self.async_on_unload(async_track_time_interval(hass, self._tick, timedelta(minutes=30)))
+        # Fortschritt laufender Aufträge regelmäßig neu berechnen
+        self.async_on_unload(async_track_time_interval(hass, self._tick_running, timedelta(seconds=30)))
 
         self.ready.set()
         for platform in list(self._adders):
@@ -443,6 +445,12 @@ class VacuumModule(HomeToolsModule):
                      "selected": self.selected, "repeat_twice": self.repeat_twice},
             5,
         )
+
+    @callback
+    def _tick_running(self, _now: datetime) -> None:
+        for robot in self.robots.values():
+            if robot.tracker.run is not None:
+                robot.notify()
 
     @callback
     def _tick(self, _now: datetime) -> None:

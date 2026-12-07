@@ -30,6 +30,8 @@ RESULT_RUNNING = "läuft"
 RESULT_DONE = "fertig"
 RESULT_PARTIAL = "unvollständig"
 RESULT_ERROR = "fehler"
+# Annahme für Räume ohne Verlauf: 10 Minuten
+DEFAULT_ROOM_SECONDS = 600.0
 
 
 def kind_from_mode(mode: str | None, can_mop: bool) -> str:
@@ -214,6 +216,36 @@ class RunTracker:
         self.last_result = RunResult(self.robot, status, run.started, now, records, missing, sorted(run.job))
         return self.last_result
 
+    def seconds_in(self, area: str, now: float) -> float:
+        """Bisherige Reinigungszeit im Bereich während des laufenden Laufs (inkl. aktuellem Abschnitt)."""
+        run = self.run
+        if run is None:
+            return 0.0
+        secs = run.seconds.get(area, 0.0)
+        if area == self.area and self._since is not None:
+            secs += max(0.0, now - self._since)
+        return secs
+
+    def progress(self, expected: dict[str, float], now: float, default: float = DEFAULT_ROOM_SECONDS) -> int | None:
+        """Fortschritt des gesamten Auftrags in % (gleitend).
+
+        Fertige Räume (verlassen, Mindestzeit erreicht) zählen voll; im aktuellen
+        Raum zählt die bisherige Zeit im Verhältnis zur üblichen Dauer früherer
+        Läufe (höchstens 95 %, bis der Raum verlassen wird).
+        """
+        run = self.run
+        if run is None or not run.job:
+            return None
+        total = 0.0
+        for area in run.job:
+            secs = self.seconds_in(area, now)
+            if area != self.area and secs >= self.min_seconds:
+                total += 1.0
+            else:
+                exp = max(expected.get(area, default), self.min_seconds)
+                total += min(0.95, secs / exp)
+        return round(total / len(run.job) * 100)
+
     @property
     def status(self) -> str:
         if self.run is not None:
@@ -265,6 +297,17 @@ def day_runs(records: list[CleanRecord], days: int, now: datetime) -> dict[str, 
         if d >= start:
             out.setdefault(d.isoformat(), []).append(r.kind)
     return dict(sorted(out.items()))
+
+
+def expected_durations(records: dict[str, list[CleanRecord]], robot: str, last: int = 10) -> dict[str, float]:
+    """Übliche Reinigungsdauer je Bereich (Median der letzten erfolgreichen Läufe dieses Roboters)."""
+    out: dict[str, float] = {}
+    for area, recs in records.items():
+        secs = sorted(r.seconds for r in sorted(recs, key=lambda x: x.start)[-last:] if r.success and r.robot == robot)
+        if secs:
+            mid = len(secs) // 2
+            out[area] = secs[mid] if len(secs) % 2 else (secs[mid - 1] + secs[mid]) / 2
+    return out
 
 
 def prune(records: list[CleanRecord], keep_days: int, now: float) -> list[CleanRecord]:

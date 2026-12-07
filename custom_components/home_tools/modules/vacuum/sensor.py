@@ -12,7 +12,7 @@ from homeassistant.util import slugify
 from ...const import DOMAIN, MANUFACTURER
 from ...core.devices import module_device_info
 from .entity_base import DEVICE_NAME, AreaEntity
-from .tracker import KIND_BOTH, KIND_MOP, KIND_VACUUM, day_map, day_runs, last_time
+from .tracker import KIND_BOTH, KIND_MOP, KIND_VACUUM, day_map, day_runs, expected_durations, last_time
 
 if TYPE_CHECKING:
     from . import Robot, VacuumModule
@@ -118,6 +118,8 @@ class RobotJobSensor(SensorEntity):
             "cleaned_so_far": tr.cleaned_so_far,
             # laufender Lauf: Bereich, in dem der Roboter gerade ist, und Startzeit
             "current_area": tr.area if tr.run is not None else None,
+            # gleitender Fortschritt des ganzen Auftrags (fertige Räume + Zeit im aktuellen Raum ggü. früheren Läufen)
+            "progress": tr.progress(expected_durations(self._module.records, self._robot.entity_id), dt_util.utcnow().timestamp()),
             "run_started": dt_util.as_local(dt_util.utc_from_timestamp(tr.run.started)).isoformat() if tr.run is not None else None,
             "last_status": last.status if last else None,
             "last_cleaned": [r.area for r in last.records] if last else [],
