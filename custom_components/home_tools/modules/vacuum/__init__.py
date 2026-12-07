@@ -220,11 +220,16 @@ class VacuumModule(HomeToolsModule):
         area_names = dict(areas)
         fields: dict[Any, Any] = {}
         keymap: dict[str, tuple[str, str]] = {}
+        labels = {eid: _robot_label(hass, eid, area_names) for eid in robots}
+        for eid, label in labels.items():
+            # Gleiche Namen (z. B. beide "Staubsauger") eindeutig machen
+            if list(labels.values()).count(label) > 1:
+                labels[eid] = f"{label} ({eid.split('.', 1)[1]})"
         for entity_id in robots:
             rooms = await async_get_rooms(hass, entity_id)
             if not rooms:
                 continue
-            robot_name = _robot_label(hass, entity_id, area_names)
+            robot_name = labels[entity_id]
             flat = _robot_overrides(overrides, entity_id)
             for seg_id, room_name in sorted(rooms.items(), key=lambda x: x[1].lower()):
                 auto = match_area(room_name, area_names)
@@ -244,6 +249,8 @@ class VacuumModule(HomeToolsModule):
                     *(SelectOptionDict(value=aid, label=name) for aid, name in areas),
                 ]
                 key = f"{robot_name} · {room_name}"
+                if key in keymap:  # zwei Räume gleichen Namens auf einer Karte
+                    key = f"{key} ({seg_id})"
                 keymap[key] = (entity_id, seg_id)
                 fields[vol.Required(key, default=default)] = SelectSelector(
                     SelectSelectorConfig(options=choices, mode=SelectSelectorMode.DROPDOWN)
