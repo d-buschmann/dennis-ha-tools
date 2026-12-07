@@ -168,6 +168,8 @@ class VacuumModule(HomeToolsModule):
         self.areas: list[str] = []
         self.records: dict[str, list[CleanRecord]] = {}
         self.selected: dict[str, bool] = {}
+        self.repeat_twice = False
+        self._repeat_listeners: list[Callable[[], None]] = []
         self._store: Store = Store(hass, STORE_VERSION, f"{DOMAIN}.{self.uid_base}.vacuum")
         self._adders: dict[Platform, AddEntitiesCallback] = {}
         self._added: set[Platform] = set()
@@ -282,6 +284,7 @@ class VacuumModule(HomeToolsModule):
             for area, recs in stored.get("records", {}).items()
         }
         self.selected = dict(stored.get("selected", {}))
+        self.repeat_twice = bool(stored.get("repeat_twice", False))
         self._register_services()
         self.async_on_unload(async_at_started(self.hass, self._async_build))
 
@@ -437,7 +440,7 @@ class VacuumModule(HomeToolsModule):
     def _save(self) -> None:
         self._store.async_delay_save(
             lambda: {"records": {a: [r.as_dict() for r in recs] for a, recs in self.records.items()},
-                     "selected": self.selected},
+                     "selected": self.selected, "repeat_twice": self.repeat_twice},
             5,
         )
 
@@ -471,12 +474,23 @@ class VacuumModule(HomeToolsModule):
         self._notify_area(area)
         self._save()
 
+    @callback
+    def set_repeat_twice(self, value: bool) -> None:
+        self.repeat_twice = value
+        for listener in list(self._repeat_listeners):
+            listener()
+        self._save()
+
+    def repeat_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
+        self._repeat_listeners.append(listener)
+        return lambda: self._repeat_listeners.remove(listener)
+
     # ---- Aktionen ---------------------------------------------------------
 
     def _register_services(self) -> None:
         start_schema = vol.Schema({
             vol.Optional("areas"): vol.All(cv.ensure_list, [cv.string]),
-            vol.Optional("repeat", default=1): vol.All(vol.Coerce(int), vol.Range(min=1, max=3)),
+            vol.Optional("repeat"): vol.All(vol.Coerce(int), vol.Range(min=1, max=3)),
             vol.Optional("fan_speed"): cv.string,
             vol.Optional("clean_mode"): cv.string,
         })
@@ -514,7 +528,8 @@ class VacuumModule(HomeToolsModule):
                 await self.hass.services.async_call("vacuum", "set_fan_speed",
                     {ATTR_ENTITY_ID: entity_id, "fan_speed": call.data["fan_speed"]}, blocking=True)
             robot.tracker.set_job(job)
-            repeat = int(call.data["repeat"])
+            # Ohne Angabe gilt der Schalter "Doppelt saugen"
+            repeat = int(call.data.get("repeat") or (2 if self.repeat_twice else 1))
             # Einfache Form (Liste der Raum-IDs) funktioniert bei allen Roborock-Modellen;
             # Wiederholungen brauchen die erweiterte Form.
             params: list[Any] = segs if repeat == 1 else [{"segments": segs, "repeat": repeat}]
@@ -554,5 +569,5 @@ class VacuumModule(HomeToolsModule):
             from .binary_sensor import AreaDueSensor  # noqa: PLC0415
             add([AreaDueSensor(self, area) for area in self.areas])
         elif platform is Platform.SWITCH:
-            from .switch import AreaJobSwitch  # noqa: PLC0415
-            add([AreaJobSwitch(self, area) for area in self.areas])
+            from .switch import AreaJobSwitch, RepeatSwitch  # noqa: PLC0415
+            add([AreaJobSwitch(self, area) for area in self.areas] + [RepeatSwitch(self)])
