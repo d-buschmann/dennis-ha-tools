@@ -114,20 +114,19 @@ def _adopt_registry_entries(hass: HomeAssistant, entry: ConfigEntry) -> None:
     if not others:
         return
     ent_reg = er.async_get(hass)
-    for reg in list(ent_reg.entities.values()):
-        if reg.platform == DOMAIN and reg.config_entry_id in others and str(reg.unique_id).startswith(prefixes):
-            ent_reg.async_update_entity(reg.entity_id, config_entry_id=entry.entry_id)
     dev_reg = dr.async_get(hass)
-    for device in list(dev_reg.devices.values()):
-        if not any(
-            len(ident) >= 2 and ident[0] == DOMAIN and str(ident[1]).startswith(prefixes)
-            for ident in device.identifiers
-        ):
-            continue
-        for other in others & set(device.config_entries):
-            dev_reg.async_update_device(
-                device.id, add_config_entry_id=entry.entry_id, remove_config_entry_id=other
-            )
+    for other in others:
+        for reg in er.async_entries_for_config_entry(ent_reg, other):
+            if str(reg.unique_id).startswith(prefixes):
+                ent_reg.async_update_entity(reg.entity_id, config_entry_id=entry.entry_id)
+        for device in dr.async_entries_for_config_entry(dev_reg, other):
+            if any(
+                len(ident) >= 2 and ident[0] == DOMAIN and str(ident[1]).startswith(prefixes)
+                for ident in device.identifiers
+            ):
+                dev_reg.async_update_device(
+                    device.id, add_config_entry_id=entry.entry_id, remove_config_entry_id=other
+                )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HomeToolsConfigEntry) -> bool:
