@@ -1,0 +1,259 @@
+"""Reine Logik des Saug-Moduls (ohne Home-Assistant-Abhängigkeiten, testbar).
+
+* ``RunTracker`` verfolgt einen Roboter: Wann startet/endet ein Lauf, in
+  welchem Raum war er wie lange (nur während er wirklich saugt), mit welchem
+  Modus, gab es Fehler?
+* Am Ende eines Laufs entstehen ``CleanRecord``s für alle Räume, in denen der
+  Roboter mindestens die Mindestzeit gereinigt hat.
+* Hilfsfunktionen ordnen Roborock-Raumnamen den HA-Bereichen zu und werten
+  den gespeicherten Verlauf aus.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+CLEANING_STATES = {"cleaning"}
+END_STATES = {"docked", "idle", "charging"}
+ERROR_STATES = {"error"}
+
+KIND_VACUUM = "v"
+KIND_MOP = "m"
+KIND_BOTH = "b"
+
+RESULT_IDLE = "bereit"
+RESULT_RUNNING = "läuft"
+RESULT_DONE = "fertig"
+RESULT_PARTIAL = "unvollständig"
+RESULT_ERROR = "fehler"
+
+
+def kind_from_mode(mode: str | None, can_mop: bool) -> str:
+    """Reinigungsart aus dem Modus der Roborock-Select-Entität."""
+    if not can_mop:
+        return KIND_VACUUM
+    value = (mode or "").lower()
+    if value in ("", "vacuum", "unknown", "unavailable", "none"):
+        return KIND_VACUUM
+    if value == "mop":
+        return KIND_MOP
+    return KIND_BOTH  # vac_and_mop, vac_then_mop, custom …
+
+
+def merge_kind(a: str | None, b: str) -> str:
+    if not a or a == b:
+        return b
+    return KIND_BOTH
+
+
+def normalize(text: str) -> str:
+    """Raumnamen vergleichbar machen: klein, ohne Akzente/Satzzeichen."""
+    text = unicodedata.normalize("NFKD", str(text).lower())
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    text = text.replace("ß", "ss")
+    return re.sub(r"[^a-z0-9]+", " ", text).strip()
+
+
+def match_area(
+    name: str, areas: dict[str, str], overrides: dict[str, str] | None = None
+) -> str | None:
+    """Roborock-Raumname -> area_id.
+
+    ``areas``: area_id -> Anzeigename. ``overrides``: Raumname -> area_id.
+    Reihenfolge: Override, exakter Name/ID, Name enthält Bereichsnamen.
+    """
+    if not name:
+        return None
+    n = normalize(name)
+    for key, area_id in (overrides or {}).items():
+        if normalize(key) == n and area_id in areas:
+            return area_id
+    for area_id, area_name in areas.items():
+        if n in (normalize(area_name), normalize(area_id)):
+            return area_id
+    best = None
+    for area_id, area_name in areas.items():
+        a = normalize(area_name)
+        if a and (a in n or n in a) and (best is None or len(a) > len(normalize(areas[best]))):
+            best = area_id
+    return best
+
+
+@dataclass
+class CleanRecord:
+    """Ein gereinigter Raum aus einem Lauf."""
+
+    area: str
+    start: float  # Unix-Zeit, als der Roboter den Raum betrat
+    seconds: float
+    kind: str
+    robot: str
+    success: bool
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"a": self.area, "t": round(self.start), "s": round(self.seconds),
+                "k": self.kind, "r": self.robot, "ok": self.success}
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> CleanRecord:
+        return cls(d["a"], float(d["t"]), float(d.get("s", 0)), d.get("k", KIND_VACUUM),
+                   d.get("r", ""), bool(d.get("ok", True)))
+
+
+@dataclass
+class RunResult:
+    robot: str
+    status: str
+    started: float
+    ended: float
+    records: list[CleanRecord]
+    missing: list[str]
+    job: list[str]
+
+
+@dataclass
+class _Run:
+    started: float
+    job: set[str] = field(default_factory=set)
+    seconds: dict[str, float] = field(default_factory=dict)
+    first_seen: dict[str, float] = field(default_factory=dict)
+    kinds: dict[str, str] = field(default_factory=dict)
+    error: bool = False
+
+
+class RunTracker:
+    """Verfolgt die Läufe eines Roboters."""
+
+    def __init__(self, robot: str, can_mop: bool = True, min_seconds: float = 120) -> None:
+        self.robot = robot
+        self.can_mop = can_mop
+        self.min_seconds = min_seconds
+        self.state: str | None = None
+        self.area: str | None = None
+        self.mode: str | None = None
+        self.run: _Run | None = None
+        self._since: float | None = None  # Beginn des aktuellen Raum-Abschnitts beim Saugen
+        self.pending_job: set[str] = set()
+        self.last_result: RunResult | None = None
+
+    # ---- Eingänge ---------------------------------------------------------
+
+    def set_job(self, areas: set[str]) -> None:
+        """Vom Modul gestarteter Auftrag; gilt für den nächsten Lauf."""
+        self.pending_job = set(areas)
+        if self.run is not None and not self.run.job:
+            self.run.job = set(areas)
+
+    def mode_changed(self, mode: str | None, now: float) -> None:
+        self._close(now)
+        self.mode = mode
+        self._open(now)
+
+    def room_changed(self, area: str | None, now: float) -> None:
+        self._close(now)
+        self.area = area
+        self._open(now)
+
+    def error_changed(self, is_error: bool) -> None:
+        if is_error and self.run is not None:
+            self.run.error = True
+
+    def state_changed(self, state: str | None, now: float) -> RunResult | None:
+        self._close(now)
+        self.state = state
+        result = None
+        if state in CLEANING_STATES and self.run is None:
+            self.run = _Run(started=now, job=set(self.pending_job))
+            self.pending_job = set()
+        elif self.run is not None and state in ERROR_STATES:
+            self.run.error = True
+        elif self.run is not None and state in END_STATES:
+            result = self._finish(now)
+        self._open(now)
+        return result
+
+    # ---- intern -----------------------------------------------------------
+
+    def _open(self, now: float) -> None:
+        self._since = now if (self.run is not None and self.state in CLEANING_STATES) else None
+
+    def _close(self, now: float) -> None:
+        run, since = self.run, self._since
+        self._since = None
+        if run is None or since is None or self.area is None:
+            return
+        dur = max(0.0, now - since)
+        if dur <= 0:
+            return
+        run.seconds[self.area] = run.seconds.get(self.area, 0.0) + dur
+        run.first_seen.setdefault(self.area, since)
+        run.kinds[self.area] = merge_kind(run.kinds.get(self.area), kind_from_mode(self.mode, self.can_mop))
+
+    def _finish(self, now: float) -> RunResult:
+        run = self.run
+        assert run is not None
+        self.run = None
+        ok = not run.error
+        records = [
+            CleanRecord(area, run.first_seen[area], secs, run.kinds.get(area, KIND_VACUUM), self.robot, ok)
+            for area, secs in run.seconds.items()
+            if secs >= self.min_seconds
+        ]
+        cleaned = {r.area for r in records}
+        missing = sorted(run.job - cleaned)
+        if run.error:
+            status = RESULT_ERROR
+        elif missing:
+            status = RESULT_PARTIAL
+        else:
+            status = RESULT_DONE
+        self.last_result = RunResult(self.robot, status, run.started, now, records, missing, sorted(run.job))
+        return self.last_result
+
+    @property
+    def status(self) -> str:
+        if self.run is not None:
+            return RESULT_RUNNING
+        return self.last_result.status if self.last_result else RESULT_IDLE
+
+    @property
+    def current_job(self) -> list[str]:
+        if self.run is not None:
+            return sorted(self.run.job)
+        return sorted(self.pending_job)
+
+    @property
+    def cleaned_so_far(self) -> list[str]:
+        if self.run is None:
+            return []
+        return sorted(a for a, s in self.run.seconds.items() if s >= self.min_seconds)
+
+
+# ---- Auswertung des Verlaufs -------------------------------------------------
+
+def last_time(records: list[CleanRecord], kinds: set[str]) -> datetime | None:
+    times = [r.start + r.seconds for r in records if r.success and r.kind in kinds]
+    return datetime.fromtimestamp(max(times), tz=timezone.utc) if times else None
+
+
+def day_map(records: list[CleanRecord], days: int, now: datetime) -> dict[str, str]:
+    """Datum (lokal, ISO) -> Art, für die letzten ``days`` Tage (nur erfolgreiche)."""
+    start = (now - timedelta(days=days - 1)).date()
+    out: dict[str, str] = {}
+    for r in records:
+        if not r.success:
+            continue
+        d = datetime.fromtimestamp(r.start, tz=now.tzinfo).date()
+        if d >= start:
+            key = d.isoformat()
+            out[key] = merge_kind(out.get(key), r.kind)
+    return dict(sorted(out.items()))
+
+
+def prune(records: list[CleanRecord], keep_days: int, now: float) -> list[CleanRecord]:
+    limit = now - keep_days * 86400
+    return [r for r in records if r.start >= limit]

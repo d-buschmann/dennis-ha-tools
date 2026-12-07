@@ -8,6 +8,7 @@ im Optionsmenü einzeln an- und abschalten.
 | Modul | Funktion |
 |---|---|
 | Aktive Szene pro Raum | Sensor mit dem Namen der aktiven Szene je Raum |
+| Saugroboter & Raumreinigung *(Test)* | Saugaufträge pro Raum, Erfolgserkennung, Reinigungsverlauf – siehe [docs/modul-saugen.md](docs/modul-saugen.md) |
 
 ## Modul: Aktive Szene pro Raum
 
@@ -19,6 +20,23 @@ z. B. `sensor.wohnzimmer_aktiveszene` → `Fernsehabend`.
 Die Erkennung funktioniert wie bei Stateful Scenes: Eine Szene gilt als aktiv,
 wenn alle ihre Entitäten den gespeicherten Zustand haben (mit Toleranz bei
 Helligkeit, Farbe, Position, Lautstärke …).
+
+## Modul: Saugroboter & Raumreinigung (Test)
+
+Saugaufträge pro Raum, ohne Roboter auszuwählen: Jeder Raum ist über die
+Roborock-Karte einem Roboter zugeordnet, mitlaufende Räume kommen automatisch
+dazu. Das Modul erkennt pro Lauf, welche Räume wirklich gereinigt wurden
+(Mindestzeit im Raum, ohne Fehler) und speichert pro Raum dauerhaft, wann
+gesaugt bzw. gewischt wurde.
+
+Pro Raum: `sensor.[raum]_zuletztgesaugt`, `sensor.[raum]_zuletztgewischt`,
+`sensor.[raum]_reinigungen`, `binary_sensor.[raum]_reinigungfaellig`,
+`switch.[raum]_saugauftrag`. Pro Roboter: `sensor.[roboter]_auftrag`.
+Aktionen: `home_tools.vacuum_start`, `home_tools.vacuum_mark_cleaned`.
+
+Einrichten: Modul im Optionsmenü aktivieren, Roboter auswählen, ggf.
+Raumzuordnung und mitlaufende Räume eintragen. Details:
+[docs/modul-saugen.md](docs/modul-saugen.md).
 
 ## Installation
 
@@ -81,11 +99,16 @@ custom_components/home_tools/
 │   └── devices.py       # ein Gerät (Dienst) pro Raum und Modul
 └── modules/
     ├── __init__.py      # MODULES-Register
-    └── active_scene/    # Modul "Aktive Szene pro Raum"
-        ├── __init__.py  # Modul + AreaTracker (Events, Entprellen, Auswahl)
-        ├── matcher.py   # Vergleich Soll/Ist (ohne HA-Abhängigkeiten)
-        ├── scene_store.py
-        └── sensor.py
+    ├── active_scene/    # Modul "Aktive Szene pro Raum"
+    │   ├── __init__.py  # Modul + AreaTracker (Events, Entprellen, Auswahl)
+    │   ├── matcher.py   # Vergleich Soll/Ist (ohne HA-Abhängigkeiten)
+    │   ├── scene_store.py
+    │   └── sensor.py
+    └── vacuum/          # Modul "Saugroboter & Raumreinigung"
+        ├── __init__.py  # Modul: Roboter, Raumzuordnung, Aktionen, Speicher
+        ├── tracker.py   # Lauf-/Erfolgslogik (ohne HA-Abhängigkeiten)
+        ├── entity_base.py
+        ├── sensor.py · binary_sensor.py · switch.py
 ```
 
 Neues Modul hinzufügen:

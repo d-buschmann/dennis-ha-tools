@@ -1,0 +1,444 @@
+"""Modul "Saugroboter & Raumreinigung".
+
+* Verteilt Saugaufträge automatisch auf die Roboter: Jeder Raum (Bereich) ist
+  über die Roborock-Raum-IDs (``roborock.get_maps``) einem Roboter zugeordnet.
+  Mitlaufende Räume (z. B. Küche + Abstellraum) kommen automatisch dazu.
+* Verfolgt jeden Lauf (``tracker.RunTracker``) und speichert pro Raum dauerhaft,
+  wann er erfolgreich gesaugt und/oder gewischt wurde.
+* Erfolgreich = Roboter war während des Saugens mindestens die Mindestzeit im
+  Raum und der Lauf endete ohne Fehler im Dock.
+
+Entitäten pro Raum (Gerät "Raumreinigung"):
+  sensor.<raum>_zuletztgesaugt, sensor.<raum>_zuletztgewischt,
+  sensor.<raum>_reinigungen, binary_sensor.<raum>_reinigungfaellig,
+  switch.<raum>_saugauftrag
+Pro Roboter (Gerät "Saugauftrag"): sensor.<roboter>_auftrag
+Aktionen: home_tools.vacuum_start, home_tools.vacuum_mark_cleaned
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.core import (
+    Event,
+    HomeAssistant,
+    ServiceCall,
+    SupportsResponse,
+    callback,
+)
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
+from homeassistant.helpers.selector import (
+    EntitySelector,
+    EntitySelectorConfig,
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
+    ObjectSelector,
+)
+from homeassistant.helpers.start import async_at_started
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from ...const import DOMAIN
+from ...core.module import HomeToolsModule
+from .tracker import (
+    KIND_BOTH,
+    KIND_MOP,
+    KIND_VACUUM,
+    CleanRecord,
+    RunResult,
+    RunTracker,
+    match_area,
+    prune,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+STORE_VERSION = 1
+SERVICE_START = "vacuum_start"
+SERVICE_MARK = "vacuum_mark_cleaned"
+
+
+class Robot:
+    """Ein Roboter mit seinen zugehörigen Entitäten und seiner Raumzuordnung."""
+
+    def __init__(self, entity_id: str, can_mop: bool, min_seconds: float) -> None:
+        self.entity_id = entity_id
+        self.room_sensor: str | None = None
+        self.mode_select: str | None = None
+        self.error_sensor: str | None = None
+        self.area_id: str | None = None
+        self.segments: dict[str, list[int]] = {}  # area_id -> Roborock-Raum-IDs
+        self.room_names: dict[str, str] = {}      # Roborock-Raumname -> area_id
+        self.tracker = RunTracker(entity_id, can_mop, min_seconds)
+        self.listeners: list[Callable[[], None]] = []
+
+    @property
+    def can_mop(self) -> bool:
+        return self.tracker.can_mop
+
+    def notify(self) -> None:
+        for listener in list(self.listeners):
+            listener()
+
+
+class VacuumModule(HomeToolsModule):
+    """Saugaufträge, Erfolgserkennung und Reinigungsverlauf pro Raum."""
+
+    key = "vacuum"
+    name = "Saugroboter & Raumreinigung"
+    platforms = (Platform.SENSOR, Platform.BINARY_SENSOR, Platform.SWITCH)
+    default_options = {
+        "robots": [],
+        "no_mop": [],
+        "room_map": {},
+        "companions": {},
+        "min_minutes": 2.0,
+        "due_days": 3.0,
+        "keep_days": 90.0,
+        "count_days": 30.0,
+    }
+
+    def __init__(self, hass: HomeAssistant, entry: Any) -> None:
+        super().__init__(hass, entry)
+        self.robots: dict[str, Robot] = {}
+        self.areas: list[str] = []
+        self.records: dict[str, list[CleanRecord]] = {}
+        self.selected: dict[str, bool] = {}
+        self._store: Store = Store(hass, STORE_VERSION, f"{DOMAIN}.{entry.entry_id}.vacuum")
+        self._adders: dict[Platform, AddEntitiesCallback] = {}
+        self._added: set[Platform] = set()
+        self._area_listeners: dict[str, list[Callable[[], None]]] = {}
+
+    # ---- Konfigurationsmenü ----------------------------------------------
+
+    @classmethod
+    def options_schema(cls, options: dict[str, Any]) -> dict[Any, Any]:
+        def current(key: str) -> Any:
+            return options.get(cls.opt_key(key), cls.default_options[key])
+
+        def number(minimum: float, maximum: float, step: float, unit: str) -> NumberSelector:
+            return NumberSelector(NumberSelectorConfig(min=minimum, max=maximum, step=step,
+                                                       unit_of_measurement=unit, mode=NumberSelectorMode.BOX))
+
+        vacuums = EntitySelector(EntitySelectorConfig(domain="vacuum", multiple=True))
+        return {
+            vol.Optional(cls.opt_key("robots"), default=current("robots")): vacuums,
+            vol.Optional(cls.opt_key("no_mop"), default=current("no_mop")): vacuums,
+            vol.Optional(cls.opt_key("room_map"), default=current("room_map")): ObjectSelector(),
+            vol.Optional(cls.opt_key("companions"), default=current("companions")): ObjectSelector(),
+            vol.Required(cls.opt_key("min_minutes"), default=current("min_minutes")): number(0.5, 30, 0.5, "min"),
+            vol.Required(cls.opt_key("due_days"), default=current("due_days")): number(1, 60, 1, "d"),
+            vol.Required(cls.opt_key("count_days"), default=current("count_days")): number(1, 365, 1, "d"),
+            vol.Required(cls.opt_key("keep_days"), default=current("keep_days")): number(7, 730, 1, "d"),
+        }
+
+    @classmethod
+    def process_options(cls, user_input: dict[str, Any]) -> dict[str, Any]:
+        for key in ("room_map", "companions"):
+            value = user_input.get(cls.opt_key(key))
+            if not isinstance(value, dict):
+                user_input[cls.opt_key(key)] = {}
+        for key in ("robots", "no_mop"):
+            user_input.setdefault(cls.opt_key(key), [])
+        return user_input
+
+    # ---- Lebenszyklus -----------------------------------------------------
+
+    async def async_setup(self) -> None:
+        stored = await self._store.async_load() or {}
+        self.records = {
+            area: [CleanRecord.from_dict(r) for r in recs]
+            for area, recs in stored.get("records", {}).items()
+        }
+        self.selected = dict(stored.get("selected", {}))
+        self._register_services()
+        self.async_on_unload(async_at_started(self.hass, self._async_build))
+
+    async def async_unload(self) -> None:
+        for service in (SERVICE_START, SERVICE_MARK):
+            if self.hass.services.has_service(DOMAIN, service):
+                self.hass.services.async_remove(DOMAIN, service)
+        await super().async_unload()
+
+    async def async_setup_platform(self, platform: Platform, async_add_entities: AddEntitiesCallback) -> None:
+        self._adders[platform] = async_add_entities
+        if self.ready.is_set():
+            self._add_entities(platform)
+
+    # ---- Aufbau -----------------------------------------------------------
+
+    async def _async_build(self, hass: HomeAssistant) -> None:
+        robots = list(self.option("robots") or [])
+        no_mop = set(self.option("no_mop") or [])
+        min_seconds = float(self.option("min_minutes")) * 60
+        overrides: dict[str, Any] = dict(self.option("room_map") or {})
+        area_names = {a.id: a.name for a in ar.async_get(hass).async_list_areas()}
+
+        for entity_id in robots:
+            robot = Robot(entity_id, entity_id not in no_mop, min_seconds)
+            self._find_related(robot)
+            await self._load_segments(robot, area_names, overrides)
+            self.robots[entity_id] = robot
+
+        areas: set[str] = set()
+        for robot in self.robots.values():
+            areas.update(robot.segments)
+        for main, extra in self.companions.items():
+            if main in areas:
+                areas.update(a for a in extra if a in area_names)
+        self.areas = sorted(areas, key=lambda a: area_names.get(a, a))
+
+        for robot in self.robots.values():
+            self._start_tracking(robot)
+        self.async_on_unload(async_track_time_interval(hass, self._tick, timedelta(minutes=30)))
+
+        self.ready.set()
+        for platform in list(self._adders):
+            self._add_entities(platform)
+        _LOGGER.debug("Saug-Modul: Roboter %s, Räume %s", list(self.robots), self.areas)
+
+    @property
+    def companions(self) -> dict[str, list[str]]:
+        raw = self.option("companions") or {}
+        return {str(k): [str(x) for x in (v if isinstance(v, list) else [v])] for k, v in raw.items()}
+
+    @callback
+    def _find_related(self, robot: Robot) -> None:
+        """Raum-, Modus- und Fehler-Entität am selben Gerät finden."""
+        ent_reg = er.async_get(self.hass)
+        dev_reg = dr.async_get(self.hass)
+        reg = ent_reg.async_get(robot.entity_id)
+        if reg is None or reg.device_id is None:
+            return
+        device = dev_reg.async_get(reg.device_id)
+        robot.area_id = reg.area_id or (device.area_id if device else None)
+        for e in er.async_entries_for_device(ent_reg, reg.device_id):
+            key = (e.translation_key or "").lower()
+            eid = e.entity_id
+            if e.domain == "sensor" and (key in ("current_room", "room") or eid.endswith(("_aktuellerraum", "_current_room"))):
+                robot.room_sensor = eid
+            elif e.domain == "sensor" and "dock" not in eid and (key in ("vacuum_error", "error") or eid.endswith(("_fehler", "_vacuum_error"))):
+                robot.error_sensor = eid
+            elif e.domain == "select":
+                state = self.hass.states.get(eid)
+                options = [str(o).lower() for o in (state.attributes.get("options", []) if state else [])]
+                if "vac_and_mop" in options or key in ("selected_cleaning_mode", "cleaning_mode", "mop_mode_type"):
+                    robot.mode_select = robot.mode_select or eid
+
+    async def _load_segments(self, robot: Robot, area_names: dict[str, str], overrides: dict[str, Any]) -> None:
+        """Roborock-Räume abrufen und Bereichen zuordnen."""
+        robot_over = overrides.get(robot.entity_id, {}) if isinstance(overrides.get(robot.entity_id), dict) else {}
+        flat = {k: v for k, v in overrides.items() if isinstance(v, str)}
+        flat.update({k: v for k, v in robot_over.items() if isinstance(v, str)})
+        try:
+            resp = await self.hass.services.async_call(
+                "roborock", "get_maps", {ATTR_ENTITY_ID: robot.entity_id}, blocking=True, return_response=True
+            )
+        except Exception as err:  # noqa: BLE001 – Roborock nicht verfügbar o. Ä.
+            _LOGGER.warning("Räume von %s konnten nicht geladen werden: %s", robot.entity_id, err)
+            resp = {}
+        data = (resp or {}).get(robot.entity_id, resp) or {}
+        for room_map in data.get("maps", []):
+            for seg_id, room_name in (room_map.get("rooms") or {}).items():
+                area_id = flat.get(str(seg_id)) or match_area(str(room_name), area_names, flat)
+                if area_id is None:
+                    _LOGGER.info("Roborock-Raum '%s' (%s) von %s keinem Bereich zugeordnet", room_name, seg_id, robot.entity_id)
+                    continue
+                robot.room_names[str(room_name)] = area_id
+                try:
+                    robot.segments.setdefault(area_id, []).append(int(seg_id))
+                except ValueError:
+                    continue
+        robot.room_names.update({k: v for k, v in flat.items() if v in area_names})
+
+    @callback
+    def _start_tracking(self, robot: Robot) -> None:
+        tr = robot.tracker
+        now = dt_util.utcnow().timestamp()
+        if robot.room_sensor and (s := self.hass.states.get(robot.room_sensor)):
+            tr.room_changed(self._area_for_room(robot, s.state), now)
+        if robot.mode_select and (s := self.hass.states.get(robot.mode_select)):
+            tr.mode_changed(s.state, now)
+        if s := self.hass.states.get(robot.entity_id):
+            tr.state_changed(s.state, now)
+
+        entities = [e for e in (robot.entity_id, robot.room_sensor, robot.mode_select, robot.error_sensor) if e]
+
+        @callback
+        def _changed(event: Event) -> None:
+            new = event.data.get("new_state")
+            if new is None:
+                return
+            ts = new.last_changed.timestamp()
+            eid = event.data["entity_id"]
+            if eid == robot.room_sensor:
+                tr.room_changed(self._area_for_room(robot, new.state), ts)
+            elif eid == robot.mode_select:
+                tr.mode_changed(new.state, ts)
+            elif eid == robot.error_sensor:
+                tr.error_changed(new.state not in ("none", "ok", "unknown", "unavailable", ""))
+            elif eid == robot.entity_id:
+                if (result := tr.state_changed(new.state, ts)) is not None:
+                    self._store_result(result)
+            robot.notify()
+
+        self.async_on_unload(async_track_state_change_event(self.hass, entities, _changed))
+
+    def _area_for_room(self, robot: Robot, name: str | None) -> str | None:
+        if not name or name in ("unknown", "unavailable"):
+            return None
+        if name in robot.room_names:
+            return robot.room_names[name]
+        areas = {a.id: a.name for a in ar.async_get(self.hass).async_list_areas()}
+        return match_area(name, areas, {})
+
+    # ---- Ergebnisse -------------------------------------------------------
+
+    @callback
+    def _store_result(self, result: RunResult) -> None:
+        now = dt_util.utcnow().timestamp()
+        keep = int(self.option("keep_days"))
+        for rec in result.records:
+            self.records[rec.area] = prune(self.records.get(rec.area, []) + [rec], keep, now)
+            self._notify_area(rec.area)
+        _LOGGER.debug("Lauf %s beendet: %s, Räume %s, fehlend %s", result.robot, result.status,
+                      [r.area for r in result.records], result.missing)
+        self._save()
+
+    @callback
+    def _save(self) -> None:
+        self._store.async_delay_save(
+            lambda: {"records": {a: [r.as_dict() for r in recs] for a, recs in self.records.items()},
+                     "selected": self.selected},
+            5,
+        )
+
+    @callback
+    def _tick(self, _now: datetime) -> None:
+        """Regelmäßig neu bewerten (z. B. "fällig" ändert sich mit der Zeit)."""
+        for area in self.areas:
+            self._notify_area(area)
+
+    def area_listener(self, area: str, listener: Callable[[], None]) -> Callable[[], None]:
+        self._area_listeners.setdefault(area, []).append(listener)
+        return lambda: self._area_listeners[area].remove(listener)
+
+    @callback
+    def _notify_area(self, area: str) -> None:
+        for listener in list(self._area_listeners.get(area, [])):
+            listener()
+
+    def robot_for_area(self, area: str) -> Robot | None:
+        for robot in self.robots.values():
+            if area in robot.segments:
+                return robot
+        for main, extra in self.companions.items():
+            if area in extra:
+                return self.robot_for_area(main)
+        return None
+
+    @callback
+    def set_selected(self, area: str, value: bool) -> None:
+        self.selected[area] = value
+        self._notify_area(area)
+        self._save()
+
+    # ---- Aktionen ---------------------------------------------------------
+
+    def _register_services(self) -> None:
+        start_schema = vol.Schema({
+            vol.Optional("areas"): vol.All(cv.ensure_list, [cv.string]),
+            vol.Optional("repeat", default=1): vol.All(vol.Coerce(int), vol.Range(min=1, max=3)),
+            vol.Optional("fan_speed"): cv.string,
+            vol.Optional("clean_mode"): cv.string,
+        })
+        mark_schema = vol.Schema({
+            vol.Required("areas"): vol.All(cv.ensure_list, [cv.string]),
+            vol.Optional("kind", default=KIND_VACUUM): vol.In([KIND_VACUUM, KIND_MOP, KIND_BOTH]),
+        })
+        self.hass.services.async_register(DOMAIN, SERVICE_START, self._svc_start, schema=start_schema,
+                                          supports_response=SupportsResponse.OPTIONAL)
+        self.hass.services.async_register(DOMAIN, SERVICE_MARK, self._svc_mark, schema=mark_schema)
+
+    async def _svc_start(self, call: ServiceCall) -> dict[str, Any]:
+        areas = call.data.get("areas") or [a for a, on in self.selected.items() if on]
+        if not areas:
+            raise HomeAssistantError("Keine Räume ausgewählt")
+        jobs: dict[str, set[str]] = {}
+        for area in areas:
+            robot = self.robot_for_area(area)
+            if robot is None:
+                _LOGGER.warning("Für Raum %s ist kein Roboter zugeordnet", area)
+                continue
+            jobs.setdefault(robot.entity_id, set()).add(area)
+            # Raum, zu dem dieser mitläuft, ebenfalls (und umgekehrt die mitlaufenden)
+            jobs[robot.entity_id].update(x for x in self.companions.get(area, []))
+        started = {}
+        for entity_id, job in jobs.items():
+            robot = self.robots[entity_id]
+            segs = sorted({s for a in job for s in robot.segments.get(a, [])})
+            if not segs:
+                continue
+            if robot.mode_select and call.data.get("clean_mode") and robot.can_mop:
+                await self.hass.services.async_call("select", "select_option",
+                    {ATTR_ENTITY_ID: robot.mode_select, "option": call.data["clean_mode"]}, blocking=True)
+            if call.data.get("fan_speed"):
+                await self.hass.services.async_call("vacuum", "set_fan_speed",
+                    {ATTR_ENTITY_ID: entity_id, "fan_speed": call.data["fan_speed"]}, blocking=True)
+            robot.tracker.set_job(job)
+            repeat = int(call.data["repeat"])
+            # Einfache Form (Liste der Raum-IDs) funktioniert bei allen Roborock-Modellen;
+            # Wiederholungen brauchen die erweiterte Form.
+            params: list[Any] = segs if repeat == 1 else [{"segments": segs, "repeat": repeat}]
+            await self.hass.services.async_call("vacuum", "send_command",
+                {ATTR_ENTITY_ID: entity_id, "command": "app_segment_clean", "params": params}, blocking=True)
+            started[entity_id] = {"areas": sorted(job), "segments": segs}
+            robot.notify()
+        for area in areas:
+            if self.selected.get(area):
+                self.set_selected(area, False)
+        return {"started": started}
+
+    async def _svc_mark(self, call: ServiceCall) -> None:
+        now = dt_util.utcnow().timestamp()
+        for area in call.data["areas"]:
+            rec = CleanRecord(area, now, 0, call.data["kind"], "manuell", True)
+            self.records[area] = prune(self.records.get(area, []) + [rec], int(self.option("keep_days")), now)
+            self._notify_area(area)
+        self._save()
+
+    # ---- Entitäten --------------------------------------------------------
+
+    @callback
+    def _add_entities(self, platform: Platform) -> None:
+        if platform in self._added or platform not in self._adders:
+            return
+        self._added.add(platform)
+        add = self._adders[platform]
+        if platform is Platform.SENSOR:
+            from .sensor import AreaCountSensor, AreaLastSensor, RobotJobSensor  # noqa: PLC0415
+            ents: list[Any] = []
+            for area in self.areas:
+                ents += [AreaLastSensor(self, area, KIND_VACUUM), AreaLastSensor(self, area, KIND_MOP), AreaCountSensor(self, area)]
+            ents += [RobotJobSensor(self, robot) for robot in self.robots.values()]
+            add(ents)
+        elif platform is Platform.BINARY_SENSOR:
+            from .binary_sensor import AreaDueSensor  # noqa: PLC0415
+            add([AreaDueSensor(self, area) for area in self.areas])
+        elif platform is Platform.SWITCH:
+            from .switch import AreaJobSwitch  # noqa: PLC0415
+            add([AreaJobSwitch(self, area) for area in self.areas])

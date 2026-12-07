@@ -1,0 +1,36 @@
+import sys, importlib.util
+spec=importlib.util.spec_from_file_location("tracker",__import__("pathlib").Path(__file__).resolve().parents[1] / "custom_components/home_tools/modules/vacuum/tracker.py")
+t=importlib.util.module_from_spec(spec); sys.modules['tracker']=t; spec.loader.exec_module(t)
+from datetime import datetime, timezone
+def test_run():
+    tr=t.RunTracker("vacuum.wz",True,120)
+    tr.state_changed("docked",0); tr.room_changed("wohnzimmer",0); tr.mode_changed("vac_and_mop",0)
+    tr.set_job({"kinderzimmer_2","flur","bad"})
+    tr.state_changed("cleaning",10)
+    tr.room_changed("kinderzimmer_2",100)      # 90 s WZ (zu kurz)
+    tr.room_changed("flur",700)                # 600 s Vici
+    tr.mode_changed("vacuum",800)              # Flur 100 s b
+    tr.state_changed("returning",1000)         # Flur 300 s gesamt (b)
+    tr.room_changed("wohnzimmer",1050)
+    r=tr.state_changed("docked",1100)
+    assert r.status==t.RESULT_PARTIAL, r.status
+    areas={x.area:x for x in r.records}
+    assert set(areas)=={"kinderzimmer_2","flur"}
+    assert areas["flur"].kind==t.KIND_BOTH and areas["kinderzimmer_2"].kind==t.KIND_BOTH
+    assert r.missing==["bad"]
+def test_error_and_nomop():
+    tr=t.RunTracker("vacuum.ab",False,60); tr.room_changed("kuche",0); tr.mode_changed("vac_and_mop",0)
+    tr.state_changed("cleaning",0); tr.state_changed("error",300); r=tr.state_changed("docked",400)
+    assert r.status==t.RESULT_ERROR and r.records[0].kind=="v" and not r.records[0].success
+def test_match():
+    areas={"kinderzimmer_2":"Victoria","kinderzimmer":"Robin","kuche":"Küche","arbeitszimmer":"Arbeitsschrank","wohnzimmer":"Wohnzimmer"}
+    assert t.match_area("Küche",areas)=="kuche"
+    assert t.match_area("kitchen",areas,{"Kitchen":"kuche"})=="kuche"
+    assert t.match_area("Robins Zimmer",areas)=="kinderzimmer"
+    assert t.match_area("Wohnzimmer groß",areas)=="wohnzimmer"
+    assert t.match_area("Garage",areas) is None
+def test_daymap():
+    now=datetime(2026,12,7,12,tzinfo=timezone.utc)
+    recs=[t.CleanRecord("flur",now.timestamp()-86400,300,"v","x",True),t.CleanRecord("flur",now.timestamp()-86000,300,"m","x",True),t.CleanRecord("flur",now.timestamp()-20*86400,300,"v","x",True)]
+    assert t.day_map(recs,10,now)=={"2026-12-06":"b"}
+    assert t.last_time(recs,{"m","b"}) is not None
