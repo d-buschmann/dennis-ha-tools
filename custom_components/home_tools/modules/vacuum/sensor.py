@@ -89,7 +89,7 @@ class RobotJobSensor(SensorEntity):
             self._attr_device_info = module_device_info(module.hass, module.entry, robot.area_id, module.key, DEVICE_NAME)
         else:
             self._attr_device_info = DeviceInfo(
-                identifiers={(DOMAIN, f"{module.entry.entry_id}_{module.key}_robot_{robot.entity_id}")},
+                identifiers={(DOMAIN, f"{module.uid_base}_{module.key}_robot_{robot.entity_id}")},
                 name=DEVICE_NAME, manufacturer=MANUFACTURER, model=DEVICE_NAME, entry_type=DeviceEntryType.SERVICE)
 
     async def async_added_to_hass(self) -> None:

@@ -3,22 +3,22 @@
     "step": {
       "user": {
         "title": "Home Tools",
-        "description": "Eigene Funktionen für Home Assistant. Wähle die Module, die du nutzen willst.",
+        "description": "Jedes Modul erscheint als eigener Eintrag. Welches Modul möchtest du hinzufügen?",
         "data": {
-          "modules": "Module"
+          "module": "Modul"
         }
       }
     },
     "abort": {
-      "single_instance_allowed": "Home Tools ist bereits eingerichtet."
+      "all_configured": "Alle Module sind bereits eingerichtet.",
+      "already_configured": "Dieses Modul ist bereits eingerichtet."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Home Tools – Einstellungen",
+        "title": "Einstellungen",
         "data": {
-          "modules": "Aktivierte Module",
           "active_scene_off_state": "Text, wenn alle Lichter im Raum aus sind (leer = abgeschaltet)",
           "active_scene_no_scene_state": "Text, wenn keine Szene aktiv ist (leer = unbekannt)",
           "active_scene_tolerance": "Toleranz",
@@ -48,6 +48,9 @@
         "title": "Raumzuordnung der Saugroboter",
         "description": "Ein Feld pro Raum auf der Roborock-Karte. **Automatisch** sucht den Bereich mit passendem Namen. **Nicht saugen** blendet einen Raum aus, den der Roboter zwar kennt, aber nicht reinigt. Wählst du für zwei Räume denselben Bereich (z. B. Abstellraum → Küche), werden sie immer gemeinsam gereinigt und zählen als ein Raum."
       }
+    },
+    "abort": {
+      "unknown_module": "Unbekanntes Modul."
     }
   },
   "entity": {

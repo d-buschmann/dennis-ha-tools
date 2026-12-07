@@ -136,6 +136,7 @@ class VacuumModule(HomeToolsModule):
 
     key = "vacuum"
     name = "Saugroboter & Raumreinigung"
+    title = "Saugen"
     platforms = (Platform.SENSOR, Platform.BINARY_SENSOR, Platform.SWITCH)
     default_options = {
         "robots": [],
@@ -154,7 +155,7 @@ class VacuumModule(HomeToolsModule):
         self.areas: list[str] = []
         self.records: dict[str, list[CleanRecord]] = {}
         self.selected: dict[str, bool] = {}
-        self._store: Store = Store(hass, STORE_VERSION, f"{DOMAIN}.{entry.entry_id}.vacuum")
+        self._store: Store = Store(hass, STORE_VERSION, f"{DOMAIN}.{self.uid_base}.vacuum")
         self._adders: dict[Platform, AddEntitiesCallback] = {}
         self._added: set[Platform] = set()
         self._area_listeners: dict[str, list[Callable[[], None]]] = {}

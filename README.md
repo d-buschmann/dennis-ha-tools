@@ -2,8 +2,8 @@
 
 <img src="custom_components/home_tools/brand/icon.png" alt="Home Tools Icon" width="96">
 
-Modulare Sammlung eigener Funktionen für Home Assistant. Module lassen sich
-im Optionsmenü einzeln an- und abschalten.
+Modulare Sammlung eigener Funktionen für Home Assistant. Jedes Modul ist ein
+eigener Eintrag unter Geräte & Dienste → Home Tools („Szenen“, „Saugen“).
 
 | Modul | Funktion |
 |---|---|
@@ -34,7 +34,7 @@ Pro Raum ein Dienst **Saugen** mit `sensor.[raum]_zuletztgesaugt`, `sensor.[raum
 `switch.[raum]_saugauftrag`. Pro Roboter: `sensor.[roboter]_auftrag`.
 Aktionen: `home_tools.vacuum_start`, `home_tools.vacuum_mark_cleaned`.
 
-Einrichten: Modul im Optionsmenü aktivieren, Roboter auswählen; im zweiten
+Einrichten: Home Tools → Eintrag hinzufügen → „Saugen“, dann Zahnrad: Roboter auswählen; im zweiten
 Schritt pro Roborock-Raum den Bereich wählen (oder „Nicht saugen“). Details:
 [docs/modul-saugen.md](docs/modul-saugen.md).
 
@@ -92,7 +92,7 @@ selbst neu.
 ```
 custom_components/home_tools/
 ├── __init__.py          # Kern: lädt Module, leitet Plattformen weiter, räumt leere Geräte auf
-├── config_flow.py       # Einrichtung + Optionsmenü (aus allen Modulen zusammengesetzt)
+├── config_flow.py       # Einrichtung (ein Eintrag pro Modul) + Optionsmenü
 ├── sensor.py            # Plattform sammelt Sensoren aller Module ein
 ├── core/
 │   ├── module.py        # Basisklasse HomeToolsModule

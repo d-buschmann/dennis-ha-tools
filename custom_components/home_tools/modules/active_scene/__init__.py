@@ -220,6 +220,7 @@ class ActiveSceneModule(HomeToolsModule):
 
     key = "active_scene"
     name = "Aktive Szene pro Raum"
+    title = "Szenen"
     platforms = (Platform.SENSOR,)
     default_options = {
         "off_state": "Aus",

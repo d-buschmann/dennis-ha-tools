@@ -14,7 +14,7 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.util import slugify
 
-from ..const import DOMAIN, MANUFACTURER
+from ..const import CONF_UID_BASE, DOMAIN, MANUFACTURER
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -31,12 +31,17 @@ def area_slug(hass: HomeAssistant, area_id: str) -> str:
     return slugify(area_name(hass, area_id)) or slugify(area_id)
 
 
+def uid_base(entry: ConfigEntry) -> str:
+    """Basis für unique_ids/Geräte-IDs; bleibt bei der Aufteilung in Einträge gleich."""
+    return entry.data.get(CONF_UID_BASE) or entry.entry_id
+
+
 def module_device_info(
     hass: HomeAssistant, entry: ConfigEntry, area_id: str, module_key: str, name: str
 ) -> DeviceInfo:
     """DeviceInfo für das Gerät eines Moduls in einem Bereich."""
     return DeviceInfo(
-        identifiers={(DOMAIN, f"{entry.entry_id}_{module_key}_{area_id}")},
+        identifiers={(DOMAIN, f"{uid_base(entry)}_{module_key}_{area_id}")},
         name=name,
         suggested_area=area_name(hass, area_id),
         manufacturer=MANUFACTURER,

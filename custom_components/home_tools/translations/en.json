@@ -3,22 +3,22 @@
     "step": {
       "user": {
         "title": "Home Tools",
-        "description": "Custom Home Assistant features. Choose the modules you want to use.",
+        "description": "Each module appears as its own entry. Which module do you want to add?",
         "data": {
-          "modules": "Modules"
+          "module": "Module"
         }
       }
     },
     "abort": {
-      "single_instance_allowed": "Home Tools is already set up."
+      "all_configured": "All modules are already set up.",
+      "already_configured": "This module is already set up."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Home Tools – options",
+        "title": "Settings",
         "data": {
-          "modules": "Enabled modules",
           "active_scene_off_state": "Text when all lights in the area are off (empty = disabled)",
           "active_scene_no_scene_state": "Text when no scene is active (empty = unknown)",
           "active_scene_tolerance": "Tolerance",
@@ -48,6 +48,9 @@
         "title": "Vacuum room assignment",
         "description": "One field per room on the Roborock map. **Automatic** looks for the area with a matching name. **Don't clean** hides a room the robot knows but doesn't clean. If you pick the same area for two rooms (e.g. storage room → kitchen), they are always cleaned together and count as one room."
       }
+    },
+    "abort": {
+      "unknown_module": "Unknown module."
     }
   },
   "entity": {

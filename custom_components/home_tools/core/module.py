@@ -34,6 +34,8 @@ class HomeToolsModule(ABC):
     key: ClassVar[str]
     #: Anzeigename im Konfigurationsmenü.
     name: ClassVar[str]
+    #: Titel des eigenen Eintrags unter Geräte & Dienste.
+    title: ClassVar[str] = ""
     #: Plattformen, für die das Modul Entitäten liefert.
     platforms: ClassVar[tuple[Platform, ...]] = ()
     #: Standardwerte der Moduloptionen (ohne Präfix).
@@ -88,7 +90,13 @@ class HomeToolsModule(ABC):
 
     def unique_id(self, suffix: str) -> str:
         """Stabile unique_id für Entitäten dieses Moduls."""
-        return f"{self.entry.entry_id}_{self.key}_{suffix}"
+        return f"{self.uid_base}_{self.key}_{suffix}"
+
+    @property
+    def uid_base(self) -> str:
+        from .devices import uid_base  # noqa: PLC0415
+
+        return uid_base(self.entry)
 
     # ---- Lebenszyklus -----------------------------------------------------
 
