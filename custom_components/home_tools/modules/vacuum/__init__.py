@@ -18,6 +18,7 @@ Aktionen: home_tools.vacuum_start, home_tools.vacuum_mark_cleaned
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -169,6 +170,7 @@ class VacuumModule(HomeToolsModule):
         self.records: dict[str, list[CleanRecord]] = {}
         self.selected: dict[str, bool] = {}
         self.repeat_twice = False
+        self._save_lock = asyncio.Lock()
         self._repeat_listeners: list[Callable[[], None]] = []
         self._store: Store = Store(hass, STORE_VERSION, f"{DOMAIN}.{self.uid_base}.vacuum")
         self._adders: dict[Platform, AddEntitiesCallback] = {}
@@ -289,6 +291,7 @@ class VacuumModule(HomeToolsModule):
         self.async_on_unload(async_at_started(self.hass, self._async_build))
 
     async def async_unload(self) -> None:
+        await self._async_persist()
         for service in (SERVICE_START, SERVICE_MARK):
             if self.hass.services.has_service(DOMAIN, service):
                 self.hass.services.async_remove(DOMAIN, service)
@@ -440,11 +443,29 @@ class VacuumModule(HomeToolsModule):
 
     @callback
     def _save(self) -> None:
-        self._store.async_delay_save(
-            lambda: {"records": {a: [r.as_dict() for r in recs] for a, recs in self.records.items()},
-                     "selected": self.selected, "repeat_twice": self.repeat_twice},
-            5,
-        )
+        """Sofort speichern; vorher mit der Datei zusammenführen.
+
+        So gehen keine Reinigungen verloren, falls eine ältere Instanz des Moduls
+        (z. B. nach einem Neuladen) noch einmal schreibt.
+        """
+        self.hass.async_create_task(self._async_persist())
+
+    async def _async_persist(self) -> None:
+        async with self._save_lock:
+            stored = await self._store.async_load() or {}
+            known = {(a, round(r.start), r.robot) for a, recs in self.records.items() for r in recs}
+            now = dt_util.utcnow().timestamp()
+            keep = int(self.option("keep_days"))
+            for area, recs in (stored.get("records") or {}).items():
+                for d in recs:
+                    rec = CleanRecord.from_dict(d)
+                    if (area, round(rec.start), rec.robot) not in known:
+                        self.records.setdefault(area, []).append(rec)
+            self.records = {a: prune(sorted(r, key=lambda x: x.start), keep, now) for a, r in self.records.items()}
+            await self._store.async_save(
+                {"records": {a: [r.as_dict() for r in recs] for a, recs in self.records.items()},
+                 "selected": self.selected, "repeat_twice": self.repeat_twice}
+            )
 
     @callback
     def _tick_running(self, _now: datetime) -> None:
