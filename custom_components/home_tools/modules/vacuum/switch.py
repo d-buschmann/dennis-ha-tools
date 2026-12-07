@@ -33,5 +33,4 @@ class AreaJobSwitch(AreaEntity, SwitchEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         robot = self._module.robot_for_area(self._area)
-        return {"robot": robot.entity_id if robot else None,
-                "companions": self._module.companions.get(self._area, [])}
+        return {"robot": robot.entity_id if robot else None}

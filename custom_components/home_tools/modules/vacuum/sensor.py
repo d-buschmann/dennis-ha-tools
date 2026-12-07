@@ -72,7 +72,7 @@ class AreaCountSensor(AreaEntity, SensorEntity):
 class RobotJobSensor(SensorEntity):
     """Status des aktuellen bzw. letzten Auftrags eines Roboters."""
 
-    _attr_has_entity_name = True
+    _attr_has_entity_name = False
     _attr_should_poll = False
     _attr_icon = "mdi:clipboard-list-outline"
 
@@ -82,7 +82,8 @@ class RobotJobSensor(SensorEntity):
         obj = robot.entity_id.split(".", 1)[1]
         self.entity_id = f"sensor.{obj}_auftrag"
         self._attr_unique_id = module.unique_id(f"robot_{slugify(robot.entity_id)}")
-        self._attr_name = "Saugauftrag"
+        state = module.hass.states.get(robot.entity_id)
+        self._attr_name = f"{state.name if state else obj} Auftrag"
         # Am Gerät "Saugen" des Raums, in dem der Roboter steht – so gibt es pro
         # Raum genau zwei Dienste: "Szenen" und "Saugen".
         if robot.area_id:
