@@ -68,13 +68,24 @@ class HomeToolsConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class HomeToolsOptionsFlow(OptionsFlow):
-    """Optionsmenü (Zahnrad bzw. "Konfigurieren" in der Integration)."""
+    """Optionsmenü (Zahnrad bzw. "Konfigurieren" in der Integration).
+
+    Schritt 1: Module und ihre Grundeinstellungen.
+    Schritt 2 (nur wenn ein Modul Felder liefert): abhängige Einstellungen,
+    z. B. die Raumzuordnung der gewählten Saugroboter.
+    """
+
+    def __init__(self) -> None:
+        self._options: dict[str, Any] = {}
+        self._contexts: dict[str, dict[str, Any]] = {}
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
             for module in MODULES.values():
                 user_input = module.process_options(user_input)
-            return self.async_create_entry(data=user_input)
+            # Optionen, die nur im zweiten Schritt gepflegt werden, behalten
+            self._options = {**self.config_entry.options, **user_input}
+            return await self.async_step_details()
 
         options = dict(self.config_entry.options)
         fields: dict[Any, Any] = {
@@ -86,3 +97,24 @@ class HomeToolsOptionsFlow(OptionsFlow):
             fields.update(module.options_schema(options))
 
         return self.async_show_form(step_id="init", data_schema=vol.Schema(fields))
+
+    async def async_step_details(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        enabled = self._options.get(CONF_MODULES, list(MODULES))
+        if user_input is not None:
+            for key, module in MODULES.items():
+                if key in self._contexts:
+                    self._options = module.process_detail(self._options, user_input, self._contexts[key])
+            return self.async_create_entry(data=self._options)
+
+        fields: dict[Any, Any] = {}
+        self._contexts = {}
+        for key, module in MODULES.items():
+            if key not in enabled:
+                continue
+            mod_fields, context = await module.async_detail_fields(self.hass, self._options)
+            if mod_fields:
+                fields.update(mod_fields)
+                self._contexts[key] = context
+        if not fields:
+            return self.async_create_entry(data=self._options)
+        return self.async_show_form(step_id="details", data_schema=vol.Schema(fields))

@@ -46,7 +46,10 @@ from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
-    ObjectSelector,
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
 )
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
@@ -70,9 +73,39 @@ _LOGGER = logging.getLogger(__name__)
 # Werte in der Raum-Zuordnung, mit denen ein Roborock-Raum für diesen Roboter ignoriert wird
 IGNORE_VALUES = {"-", "", "ignorieren", "ignore", "none"}
 
+# Auswahlwerte im Schritt "Raumzuordnung"
+ROOM_AUTO = "__auto__"
+ROOM_IGNORE = "-"
+
 STORE_VERSION = 1
 SERVICE_START = "vacuum_start"
 SERVICE_MARK = "vacuum_mark_cleaned"
+
+
+async def async_get_rooms(hass: HomeAssistant, entity_id: str) -> dict[str, str]:
+    """Roborock-Räume eines Roboters: Raum-ID -> Raumname (leer bei Fehler)."""
+    try:
+        resp = await hass.services.async_call(
+            "roborock", "get_maps", {ATTR_ENTITY_ID: entity_id}, blocking=True, return_response=True
+        )
+    except Exception as err:  # noqa: BLE001 – Roborock nicht verfügbar o. Ä.
+        _LOGGER.warning("Räume von %s konnten nicht geladen werden: %s", entity_id, err)
+        return {}
+    data = (resp or {}).get(entity_id, resp) or {}
+    rooms: dict[str, str] = {}
+    for room_map in data.get("maps", []):
+        for seg_id, room_name in (room_map.get("rooms") or {}).items():
+            rooms[str(seg_id)] = str(room_name)
+    return rooms
+
+
+def _robot_overrides(overrides: dict[str, Any], entity_id: str) -> dict[str, str]:
+    """Globale Einträge plus die des Roboters (Roboter gewinnt)."""
+    flat = {k: v for k, v in overrides.items() if isinstance(v, str)}
+    own = overrides.get(entity_id)
+    if isinstance(own, dict):
+        flat.update({str(k): v for k, v in own.items() if isinstance(v, str)})
+    return flat
 
 
 class Robot:
@@ -141,8 +174,6 @@ class VacuumModule(HomeToolsModule):
         return {
             vol.Optional(cls.opt_key("robots"), default=current("robots")): vacuums,
             vol.Optional(cls.opt_key("no_mop"), default=current("no_mop")): vacuums,
-            vol.Optional(cls.opt_key("room_map"), default=current("room_map")): ObjectSelector(),
-            vol.Optional(cls.opt_key("companions"), default=current("companions")): ObjectSelector(),
             vol.Required(cls.opt_key("min_minutes"), default=current("min_minutes")): number(0.5, 30, 0.5, "min"),
             vol.Required(cls.opt_key("due_days"), default=current("due_days")): number(1, 60, 1, "d"),
             vol.Required(cls.opt_key("count_days"), default=current("count_days")): number(1, 365, 1, "d"),
@@ -151,13 +182,76 @@ class VacuumModule(HomeToolsModule):
 
     @classmethod
     def process_options(cls, user_input: dict[str, Any]) -> dict[str, Any]:
-        for key in ("room_map", "companions"):
-            value = user_input.get(cls.opt_key(key))
-            if not isinstance(value, dict):
-                user_input[cls.opt_key(key)] = {}
         for key in ("robots", "no_mop"):
             user_input.setdefault(cls.opt_key(key), [])
         return user_input
+
+    @classmethod
+    async def async_detail_fields(
+        cls, hass: HomeAssistant, options: dict[str, Any]
+    ) -> tuple[dict[Any, Any], dict[str, Any]]:
+        """Schritt "Raumzuordnung": pro Roboter und Roborock-Raum eine Auswahl.
+
+        Automatisch / Nicht saugen / ein Bereich. Wählt man für zwei Räume
+        denselben Bereich (Abstellraum -> Küche), werden sie gemeinsam gereinigt
+        und gelten als ein Raum.
+        """
+        robots = list(options.get(cls.opt_key("robots")) or [])
+        overrides = options.get(cls.opt_key("room_map")) or {}
+        if not isinstance(overrides, dict):
+            overrides = {}
+        areas = sorted(
+            ((a.id, a.name) for a in ar.async_get(hass).async_list_areas()), key=lambda x: x[1].lower()
+        )
+        area_names = dict(areas)
+        fields: dict[Any, Any] = {}
+        keymap: dict[str, tuple[str, str]] = {}
+        for entity_id in robots:
+            rooms = await async_get_rooms(hass, entity_id)
+            if not rooms:
+                continue
+            state = hass.states.get(entity_id)
+            robot_name = (state.name if state else None) or entity_id
+            flat = _robot_overrides(overrides, entity_id)
+            for seg_id, room_name in sorted(rooms.items(), key=lambda x: x[1].lower()):
+                auto = match_area(room_name, area_names)
+                current = flat.get(seg_id, flat.get(room_name))
+                if current is None:
+                    default = ROOM_AUTO
+                elif current.strip().lower() in IGNORE_VALUES:
+                    default = ROOM_IGNORE
+                elif current in area_names:
+                    default = current
+                else:
+                    default = ROOM_AUTO
+                auto_label = f"Automatisch ({area_names[auto]})" if auto else "Automatisch (kein Bereich gefunden)"
+                choices = [
+                    SelectOptionDict(value=ROOM_AUTO, label=auto_label),
+                    SelectOptionDict(value=ROOM_IGNORE, label="Nicht saugen"),
+                    *(SelectOptionDict(value=aid, label=name) for aid, name in areas),
+                ]
+                key = f"{robot_name} · {room_name}"
+                keymap[key] = (entity_id, seg_id)
+                fields[vol.Required(key, default=default)] = SelectSelector(
+                    SelectSelectorConfig(options=choices, mode=SelectSelectorMode.DROPDOWN)
+                )
+        return fields, {"keymap": keymap}
+
+    @classmethod
+    def process_detail(
+        cls, options: dict[str, Any], user_input: dict[str, Any], context: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Auswahl als ``{roboter: {raum_id: area_id | "-"}}`` speichern."""
+        room_map: dict[str, Any] = {}
+        for key, (entity_id, seg_id) in context.get("keymap", {}).items():
+            value = user_input.get(key, ROOM_AUTO)
+            if value != ROOM_AUTO:
+                room_map.setdefault(entity_id, {})[seg_id] = value
+        options = dict(options)
+        options[cls.opt_key("room_map")] = room_map
+        # Gemeinsam gereinigte Räume laufen jetzt über die Raumzuordnung
+        options[cls.opt_key("companions")] = {}
+        return options
 
     # ---- Lebenszyklus -----------------------------------------------------
 
@@ -243,34 +337,27 @@ class VacuumModule(HomeToolsModule):
                     robot.mode_select = robot.mode_select or eid
 
     async def _load_segments(self, robot: Robot, area_names: dict[str, str], overrides: dict[str, Any]) -> None:
-        """Roborock-Räume abrufen und Bereichen zuordnen."""
-        robot_over = overrides.get(robot.entity_id, {}) if isinstance(overrides.get(robot.entity_id), dict) else {}
-        flat = {k: v for k, v in overrides.items() if isinstance(v, str)}
-        flat.update({k: v for k, v in robot_over.items() if isinstance(v, str)})
-        try:
-            resp = await self.hass.services.async_call(
-                "roborock", "get_maps", {ATTR_ENTITY_ID: robot.entity_id}, blocking=True, return_response=True
-            )
-        except Exception as err:  # noqa: BLE001 – Roborock nicht verfügbar o. Ä.
-            _LOGGER.warning("Räume von %s konnten nicht geladen werden: %s", robot.entity_id, err)
-            resp = {}
-        data = (resp or {}).get(robot.entity_id, resp) or {}
-        for room_map in data.get("maps", []):
-            for seg_id, room_name in (room_map.get("rooms") or {}).items():
-                key = next((k for k in (str(seg_id), str(room_name)) if k in flat), None)
-                if key is not None and flat[key].strip().lower() in IGNORE_VALUES:
-                    _LOGGER.debug("Roborock-Raum '%s' (%s) von %s per Zuordnung ignoriert", room_name, seg_id, robot.entity_id)
-                    continue
-                area_id = flat.get(str(seg_id)) or match_area(str(room_name), area_names, flat)
-                if area_id is None:
-                    _LOGGER.info("Roborock-Raum '%s' (%s) von %s keinem Bereich zugeordnet", room_name, seg_id, robot.entity_id)
-                    continue
-                robot.room_names[str(room_name)] = area_id
-                try:
-                    robot.segments.setdefault(area_id, []).append(int(seg_id))
-                except ValueError:
-                    continue
-        robot.room_names.update({k: v for k, v in flat.items() if v in area_names})
+        """Roborock-Räume abrufen und Bereichen zuordnen.
+
+        Mehrere Roborock-Räume dürfen auf denselben Bereich zeigen (z. B.
+        Abstellraum -> Küche): Sie werden dann immer gemeinsam gereinigt.
+        """
+        flat = _robot_overrides(overrides, robot.entity_id)
+        for seg_id, room_name in (await async_get_rooms(self.hass, robot.entity_id)).items():
+            key = next((k for k in (seg_id, room_name) if k in flat), None)
+            if key is not None and flat[key].strip().lower() in IGNORE_VALUES:
+                _LOGGER.debug("Roborock-Raum '%s' (%s) von %s per Zuordnung ignoriert", room_name, seg_id, robot.entity_id)
+                continue
+            area_id = flat.get(seg_id) if flat.get(seg_id) in area_names else match_area(room_name, area_names, flat)
+            if area_id is None:
+                _LOGGER.info("Roborock-Raum '%s' (%s) von %s keinem Bereich zugeordnet", room_name, seg_id, robot.entity_id)
+                continue
+            robot.room_names[room_name] = area_id
+            try:
+                robot.segments.setdefault(area_id, []).append(int(seg_id))
+            except ValueError:
+                continue
+        robot.room_names.update({k: v for k, v in flat.items() if v in area_names and not k.isdigit()})
 
     @callback
     def _start_tracking(self, robot: Robot) -> None:

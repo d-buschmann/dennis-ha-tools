@@ -34,8 +34,8 @@ Pro Raum ein Dienst **Saugen** mit `sensor.[raum]_zuletztgesaugt`, `sensor.[raum
 `switch.[raum]_saugauftrag`. Pro Roboter: `sensor.[roboter]_auftrag`.
 Aktionen: `home_tools.vacuum_start`, `home_tools.vacuum_mark_cleaned`.
 
-Einrichten: Modul im Optionsmenü aktivieren, Roboter auswählen, ggf.
-Raumzuordnung und mitlaufende Räume eintragen. Details:
+Einrichten: Modul im Optionsmenü aktivieren, Roboter auswählen; im zweiten
+Schritt pro Roborock-Raum den Bereich wählen (oder „Nicht saugen“). Details:
 [docs/modul-saugen.md](docs/modul-saugen.md).
 
 ## Installation

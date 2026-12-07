@@ -67,6 +67,25 @@ class HomeToolsModule(ABC):
         """Eingaben aus dem Optionsmenü vor dem Speichern nachbearbeiten."""
         return user_input
 
+    @classmethod
+    async def async_detail_fields(
+        cls, hass: HomeAssistant, options: dict[str, Any]
+    ) -> tuple[dict[Any, Any], dict[str, Any]]:
+        """Felder für den zweiten Schritt des Optionsmenüs.
+
+        Für Einstellungen, die von den Eingaben im ersten Schritt abhängen
+        (z. B. Räume der gewählten Saugroboter). Liefert ``(felder, kontext)``;
+        der Kontext geht unverändert an ``process_detail`` zurück.
+        """
+        return {}, {}
+
+    @classmethod
+    def process_detail(
+        cls, options: dict[str, Any], user_input: dict[str, Any], context: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Eingaben aus dem zweiten Schritt in die Optionen übernehmen."""
+        return options
+
     def unique_id(self, suffix: str) -> str:
         """Stabile unique_id für Entitäten dieses Moduls."""
         return f"{self.entry.entry_id}_{self.key}_{suffix}"
