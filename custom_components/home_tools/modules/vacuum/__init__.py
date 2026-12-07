@@ -532,7 +532,7 @@ class VacuumModule(HomeToolsModule):
         self.hass.services.async_register(DOMAIN, SERVICE_MARK, self._svc_mark, schema=mark_schema)
 
     async def _svc_start(self, call: ServiceCall) -> dict[str, Any]:
-        areas = call.data.get("areas") or [a for a, on in self.selected.items() if on]
+        areas = self._resolve_areas(call.data["areas"]) if call.data.get("areas") else [a for a, on in self.selected.items() if on]
         if not areas:
             raise HomeAssistantError("Keine Räume ausgewählt")
         jobs: dict[str, set[str]] = {}
@@ -571,9 +571,22 @@ class VacuumModule(HomeToolsModule):
                 self.set_selected(area, False)
         return {"started": started}
 
+    def _resolve_areas(self, values: list[str]) -> list[str]:
+        """Bereichs-IDs oder -Namen (beliebige Schreibweise) in area_ids umwandeln."""
+        reg = ar.async_get(self.hass)
+        out, unknown = [], []
+        for v in values:
+            area = reg.async_get_area(v) or reg.async_get_area_by_name(v)
+            if area is None:
+                area = next((a for a in reg.async_list_areas() if a.name.lower() == str(v).lower()), None)
+            (out.append(area.id) if area else unknown.append(v))
+        if unknown:
+            raise HomeAssistantError(f"Unbekannte Bereiche: {', '.join(unknown)}")
+        return out
+
     async def _svc_mark(self, call: ServiceCall) -> None:
         now = dt_util.utcnow().timestamp()
-        for area in call.data["areas"]:
+        for area in self._resolve_areas(call.data["areas"]):
             rec = CleanRecord(area, now, 0, call.data["kind"], "manuell", True)
             self.records[area] = prune(self.records.get(area, []) + [rec], int(self.option("keep_days")), now)
             self._notify_area(area)
