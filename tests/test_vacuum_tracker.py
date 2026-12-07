@@ -77,3 +77,14 @@ def test_aktueller_raum_noch_nicht_fertig():
     tr.state_changed("returning", 1300)
     assert tr.cleaned_so_far == ["kuche"]
     assert tr.progress({"kuche": 600}, 1300) == 100
+
+
+def test_room_progress_und_restzeit():
+    tr = t.RunTracker("vacuum.x", True, 60)
+    tr.set_job({"flur", "kuche"})
+    tr.state_changed("cleaning", 0)
+    tr.room_changed("flur", 0)
+    tr.room_changed("kuche", 600)
+    exp = {"flur": 600, "kuche": 600}
+    assert tr.room_progress(exp, 900) == {"flur": 100, "kuche": 50}
+    assert tr.remaining_minutes(exp, 900) == 5

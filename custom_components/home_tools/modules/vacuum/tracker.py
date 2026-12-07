@@ -250,6 +250,33 @@ class RunTracker:
                 total += min(0.95, secs / exp)
         return round(total / len(run.job) * 100)
 
+    def room_progress(self, expected: dict[str, float], now: float, default: float = DEFAULT_ROOM_SECONDS) -> dict[str, int]:
+        """Fortschritt je Raum des Auftrags in % (fertig = 100, aktueller Raum gleitend, offen = 0)."""
+        run = self.run
+        if run is None:
+            return {}
+        out: dict[str, int] = {}
+        for area in sorted(run.job):
+            secs = self.seconds_in(area, now)
+            if not self._in_room(area) and secs >= self.min_seconds:
+                out[area] = 100
+            else:
+                out[area] = round(min(0.95, secs / max(expected.get(area, default), self.min_seconds)) * 100)
+        return out
+
+    def remaining_minutes(self, expected: dict[str, float], now: float, default: float = DEFAULT_ROOM_SECONDS) -> int | None:
+        """Geschätzte Restzeit des Auftrags in Minuten (übliche Dauer offener Räume minus bisherige Zeit)."""
+        run = self.run
+        if run is None or not run.job:
+            return None
+        rest = 0.0
+        for area in run.job:
+            secs = self.seconds_in(area, now)
+            if not self._in_room(area) and secs >= self.min_seconds:
+                continue
+            rest += max(0.0, max(expected.get(area, default), self.min_seconds) - secs)
+        return round(rest / 60)
+
     @property
     def status(self) -> str:
         if self.run is not None:

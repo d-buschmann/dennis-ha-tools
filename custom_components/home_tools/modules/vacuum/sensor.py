@@ -107,6 +107,8 @@ class RobotJobSensor(SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         tr = self._robot.tracker
         last = tr.last_result
+        exp = expected_durations(self._module.records, self._robot.entity_id)
+        now = dt_util.utcnow().timestamp()
         return {
             "vacuum": self._robot.entity_id,
             "areas": sorted(self._robot.segments),
@@ -119,7 +121,9 @@ class RobotJobSensor(SensorEntity):
             # laufender Lauf: Bereich, in dem der Roboter gerade ist, und Startzeit
             "current_area": tr.area if tr.run is not None else None,
             # gleitender Fortschritt des ganzen Auftrags (fertige Räume + Zeit im aktuellen Raum ggü. früheren Läufen)
-            "progress": tr.progress(expected_durations(self._module.records, self._robot.entity_id), dt_util.utcnow().timestamp()),
+            "progress": tr.progress(exp, now),
+            "room_progress": tr.room_progress(exp, now),
+            "remaining_min": tr.remaining_minutes(exp, now),
             "run_started": dt_util.as_local(dt_util.utc_from_timestamp(tr.run.started)).isoformat() if tr.run is not None else None,
             "last_status": last.status if last else None,
             "last_cleaned": [r.area for r in last.records] if last else [],
