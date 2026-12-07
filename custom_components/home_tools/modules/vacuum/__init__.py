@@ -545,6 +545,9 @@ class VacuumModule(HomeToolsModule):
     @callback
     def set_schedule(self, area: str, key: str, value: Any) -> None:
         self.schedule(area)[key] = value
+        # Uhrzeit gesetzt = aktiv, Uhrzeit entfernt = aus
+        if key in ("t1", "t2"):
+            self.schedule(area)["on" + key[1]] = bool(value)
         self._notify_area(area)
         self._save()
 
