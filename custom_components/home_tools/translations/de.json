@@ -42,7 +42,7 @@
           "active_scene_settle_time": "Eine aktivierte Szene gilt so lange als aktiv, z. B. während Lichter überblenden.",
           "active_scene_area_fallback": "Greift nur, wenn alle Geräte der Szene im selben Bereich liegen.",
           "active_scene_off_state": "Hat Vorrang vor Szenen. Zählt alle Lichter des Bereichs. Ohne (erreichbare) Lichter erscheint der Text, wenn keine Szene passt.",
-          "vacuum_room_map": "Nur nötig, wenn die Namen in der Roborock-App nicht zu den Bereichen passen. Beispiel: {\"Vici's Zimmer\": \"kinderzimmer_2\", \"17\": \"flur\"} (Raumname oder Raum-ID → area_id).",
+          "vacuum_room_map": "Nur nötig, wenn die Namen in der Roborock-App nicht zu den Bereichen passen. Raumname oder Raum-ID → area_id, \"-\" ignoriert den Raum. Global oder pro Roboter: {\"vacuum.wohnzimmer_staubsauger\": {\"Kinderzimmer KG\": \"kinderzimmer_2\", \"Küche\": \"-\"}}.",
           "vacuum_companions": "Räume, die immer mitgereinigt werden. Beispiel: {\"schlafzimmer\": [\"arbeitszimmer\"], \"kuche\": [\"abstellraum\"]}",
           "vacuum_min_minutes": "So lange muss der Roboter beim Saugen im Raum gewesen sein, damit er als gereinigt zählt.",
           "vacuum_no_mop": "Bei diesen Robotern zählt jede Reinigung als „gesaugt“."

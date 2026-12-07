@@ -67,6 +67,9 @@ from .tracker import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# Werte in der Raum-Zuordnung, mit denen ein Roborock-Raum für diesen Roboter ignoriert wird
+IGNORE_VALUES = {"-", "", "ignorieren", "ignore", "none"}
+
 STORE_VERSION = 1
 SERVICE_START = "vacuum_start"
 SERVICE_MARK = "vacuum_mark_cleaned"
@@ -254,6 +257,10 @@ class VacuumModule(HomeToolsModule):
         data = (resp or {}).get(robot.entity_id, resp) or {}
         for room_map in data.get("maps", []):
             for seg_id, room_name in (room_map.get("rooms") or {}).items():
+                key = next((k for k in (str(seg_id), str(room_name)) if k in flat), None)
+                if key is not None and flat[key].strip().lower() in IGNORE_VALUES:
+                    _LOGGER.debug("Roborock-Raum '%s' (%s) von %s per Zuordnung ignoriert", room_name, seg_id, robot.entity_id)
+                    continue
                 area_id = flat.get(str(seg_id)) or match_area(str(room_name), area_names, flat)
                 if area_id is None:
                     _LOGGER.info("Roborock-Raum '%s' (%s) von %s keinem Bereich zugeordnet", room_name, seg_id, robot.entity_id)
