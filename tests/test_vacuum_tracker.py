@@ -65,3 +65,15 @@ def test_expected_durations():
     R = t.CleanRecord
     recs = {"flur": [R("flur", 1, 300, "v", "r", True), R("flur", 2, 500, "v", "r", True), R("flur", 3, 900, "v", "other", True)]}
     assert t.expected_durations(recs, "r") == {"flur": 400}
+
+
+def test_aktueller_raum_noch_nicht_fertig():
+    tr = t.RunTracker("vacuum.x", True, 60)
+    tr.set_job({"kuche"})
+    tr.state_changed("cleaning", 0)
+    tr.room_changed("kuche", 0)
+    assert tr.cleaned_so_far == []                 # noch im Raum
+    assert tr.progress({"kuche": 600}, 1200) == 95
+    tr.state_changed("returning", 1300)
+    assert tr.cleaned_so_far == ["kuche"]
+    assert tr.progress({"kuche": 600}, 1300) == 100

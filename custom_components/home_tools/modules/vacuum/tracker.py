@@ -216,6 +216,10 @@ class RunTracker:
         self.last_result = RunResult(self.robot, status, run.started, now, records, missing, sorted(run.job))
         return self.last_result
 
+    def _in_room(self, area: str) -> bool:
+        """Roboter reinigt gerade diesen Bereich (dann gilt er noch nicht als fertig)."""
+        return area == self.area and self.state in CLEANING_STATES
+
     def seconds_in(self, area: str, now: float) -> float:
         """Bisherige Reinigungszeit im Bereich während des laufenden Laufs (inkl. aktuellem Abschnitt)."""
         run = self.run
@@ -239,7 +243,7 @@ class RunTracker:
         total = 0.0
         for area in run.job:
             secs = self.seconds_in(area, now)
-            if area != self.area and secs >= self.min_seconds:
+            if not self._in_room(area) and secs >= self.min_seconds:
                 total += 1.0
             else:
                 exp = max(expected.get(area, default), self.min_seconds)
@@ -262,7 +266,7 @@ class RunTracker:
     def cleaned_so_far(self) -> list[str]:
         if self.run is None:
             return []
-        return sorted(a for a, s in self.run.seconds.items() if s >= self.min_seconds)
+        return sorted(a for a, s in self.run.seconds.items() if s >= self.min_seconds and not self._in_room(a))
 
 
 # ---- Auswertung des Verlaufs -------------------------------------------------
