@@ -116,6 +116,9 @@ class RobotJobSensor(SensorEntity):
             "mode_select": self._robot.mode_select,
             "job": tr.current_job,
             "cleaned_so_far": tr.cleaned_so_far,
+            # laufender Lauf: Bereich, in dem der Roboter gerade ist, und Startzeit
+            "current_area": tr.area if tr.run is not None else None,
+            "run_started": dt_util.as_local(dt_util.utc_from_timestamp(tr.run.started)).isoformat() if tr.run is not None else None,
             "last_status": last.status if last else None,
             "last_cleaned": [r.area for r in last.records] if last else [],
             "last_missing": last.missing if last else [],
