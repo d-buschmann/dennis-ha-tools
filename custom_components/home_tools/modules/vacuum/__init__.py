@@ -40,7 +40,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.selector import (
     EntitySelector,
     EntitySelectorConfig,
@@ -171,6 +171,7 @@ class VacuumModule(HomeToolsModule):
         self.selected: dict[str, bool] = {}
         self.repeat_twice = False
         self._save_lock = asyncio.Lock()
+        self._rooms_cache: dict[str, dict[str, str]] = {}  # Roboter -> {Raum-ID: Raumname}, letzter bekannter Stand
         self._repeat_listeners: list[Callable[[], None]] = []
         self._store: Store = Store(hass, STORE_VERSION, f"{DOMAIN}.{self.uid_base}.vacuum")
         self._adders: dict[Platform, AddEntitiesCallback] = {}
@@ -287,6 +288,7 @@ class VacuumModule(HomeToolsModule):
         }
         self.selected = dict(stored.get("selected", {}))
         self.repeat_twice = bool(stored.get("repeat_twice", False))
+        self._rooms_cache = dict(stored.get("rooms", {}))
         self._register_services()
         self.async_on_unload(async_at_started(self.hass, self._async_build))
 
@@ -331,6 +333,10 @@ class VacuumModule(HomeToolsModule):
         # Fortschritt laufender Aufträge regelmäßig neu berechnen
         self.async_on_unload(async_track_time_interval(hass, self._tick_running, timedelta(seconds=30)))
 
+        missing = [r.entity_id for r in self.robots.values() if not r.segments]
+        if missing:
+            self._schedule_room_retry(missing, 1)
+
         self.ready.set()
         for platform in list(self._adders):
             self._add_entities(platform)
@@ -371,7 +377,17 @@ class VacuumModule(HomeToolsModule):
         Abstellraum -> Küche): Sie werden dann immer gemeinsam gereinigt.
         """
         flat = _robot_overrides(overrides, robot.entity_id)
-        for seg_id, room_name in (await async_get_rooms(self.hass, robot.entity_id)).items():
+        rooms = await async_get_rooms(self.hass, robot.entity_id)
+        if rooms:
+            if self._rooms_cache.get(robot.entity_id) != rooms:
+                self._rooms_cache[robot.entity_id] = rooms
+                self._save()
+        else:
+            # Roboter/Integration gerade nicht erreichbar: letzten bekannten Stand nehmen,
+            # damit die Raum-Entitäten nicht verschwinden
+            rooms = self._rooms_cache.get(robot.entity_id, {})
+            _LOGGER.warning("Räume von %s nicht abrufbar – nutze gespeicherten Stand (%d Räume)", robot.entity_id, len(rooms))
+        for seg_id, room_name in rooms.items():
             key = next((k for k in (seg_id, room_name) if k in flat), None)
             if key is not None and flat[key].strip().lower() in IGNORE_VALUES:
                 _LOGGER.debug("Roborock-Raum '%s' (%s) von %s per Zuordnung ignoriert", room_name, seg_id, robot.entity_id)
@@ -464,8 +480,25 @@ class VacuumModule(HomeToolsModule):
             self.records = {a: prune(sorted(r, key=lambda x: x.start), keep, now) for a, r in self.records.items()}
             await self._store.async_save(
                 {"records": {a: [r.as_dict() for r in recs] for a, recs in self.records.items()},
-                 "selected": self.selected, "repeat_twice": self.repeat_twice}
+                 "selected": self.selected, "repeat_twice": self.repeat_twice,
+                 "rooms": {**(stored.get("rooms") or {}), **self._rooms_cache}}
             )
+
+    @callback
+    def _schedule_room_retry(self, robots: list[str], attempt: int) -> None:
+        """Räume später erneut abrufen; sobald sie da sind, Modul neu laden (max. 15 Versuche, jede Minute)."""
+        if attempt > 15:
+            _LOGGER.warning("Räume von %s weiterhin nicht abrufbar", robots)
+            return
+
+        async def _retry(_now: datetime) -> None:
+            if any([await async_get_rooms(self.hass, r) for r in robots]):
+                _LOGGER.info("Räume von %s jetzt verfügbar – lade Saug-Modul neu", robots)
+                self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
+            else:
+                self._schedule_room_retry(robots, attempt + 1)
+
+        self.async_on_unload(async_call_later(self.hass, 60, _retry))
 
     @callback
     def _tick_running(self, _now: datetime) -> None:
