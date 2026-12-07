@@ -108,6 +108,19 @@ def _robot_overrides(overrides: dict[str, Any], entity_id: str) -> dict[str, str
     return flat
 
 
+def _robot_label(hass: HomeAssistant, entity_id: str, area_names: dict[str, str]) -> str:
+    """Eindeutiger Anzeigename: "Roboter Wohnzimmer" (Bereich des Roboters)."""
+    reg = er.async_get(hass).async_get(entity_id)
+    area_id = reg.area_id if reg else None
+    if reg and not area_id and reg.device_id:
+        device = dr.async_get(hass).async_get(reg.device_id)
+        area_id = device.area_id if device else None
+    if area_id and area_id in area_names:
+        return f"Roboter {area_names[area_id]}"
+    state = hass.states.get(entity_id)
+    return (state.name if state else None) or entity_id
+
+
 class Robot:
     """Ein Roboter mit seinen zugehörigen Entitäten und seiner Raumzuordnung."""
 
@@ -211,8 +224,7 @@ class VacuumModule(HomeToolsModule):
             rooms = await async_get_rooms(hass, entity_id)
             if not rooms:
                 continue
-            state = hass.states.get(entity_id)
-            robot_name = (state.name if state else None) or entity_id
+            robot_name = _robot_label(hass, entity_id, area_names)
             flat = _robot_overrides(overrides, entity_id)
             for seg_id, room_name in sorted(rooms.items(), key=lambda x: x[1].lower()):
                 auto = match_area(room_name, area_names)
