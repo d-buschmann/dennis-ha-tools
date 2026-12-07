@@ -123,6 +123,7 @@ class RobotJobSensor(SensorEntity):
             # gleitender Fortschritt des ganzen Auftrags (fertige Räume + Zeit im aktuellen Raum ggü. früheren Läufen)
             "progress": tr.progress(exp, now),
             "room_progress": tr.room_progress(exp, now),
+            "queue": self._module.queue.get(self._robot.entity_id, []),
             "remaining_min": tr.remaining_minutes(exp, now),
             "run_started": dt_util.as_local(dt_util.utc_from_timestamp(tr.run.started)).isoformat() if tr.run is not None else None,
             "last_status": last.status if last else None,

@@ -96,6 +96,28 @@
           "description": "v = vacuumed, m = mopped, b = both"
         }
       }
+    },
+    "vacuum_schedule": {
+      "name": "Set recurring job",
+      "description": "Enable/disable a room's recurring job and set its times (empty = remove time).",
+      "fields": {
+        "areas": {
+          "name": "Areas",
+          "description": "Area IDs or names"
+        },
+        "enabled": {
+          "name": "Enabled",
+          "description": "Recurring job on/off"
+        },
+        "time1": {
+          "name": "Time 1",
+          "description": "HH:MM"
+        },
+        "time2": {
+          "name": "Time 2",
+          "description": "HH:MM"
+        }
+      }
     }
   }
 }

@@ -96,6 +96,28 @@
           "description": "v = gesaugt, m = gewischt, b = beides"
         }
       }
+    },
+    "vacuum_schedule": {
+      "name": "Dauerauftrag setzen",
+      "description": "Dauerauftrag eines Raums an/aus und Uhrzeiten setzen (leer = Uhrzeit entfernen).",
+      "fields": {
+        "areas": {
+          "name": "Räume",
+          "description": "Bereichs-IDs oder -Namen"
+        },
+        "enabled": {
+          "name": "Aktiv",
+          "description": "Dauerauftrag an/aus"
+        },
+        "time1": {
+          "name": "Uhrzeit 1",
+          "description": "HH:MM"
+        },
+        "time2": {
+          "name": "Uhrzeit 2",
+          "description": "HH:MM"
+        }
+      }
     }
   }
 }

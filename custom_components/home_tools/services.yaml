@@ -31,3 +31,19 @@ vacuum_mark_cleaned:
             - v
             - m
             - b
+vacuum_schedule:
+  fields:
+    areas:
+      required: true
+      selector:
+        area:
+          multiple: true
+    enabled:
+      selector:
+        boolean:
+    time1:
+      selector:
+        time:
+    time2:
+      selector:
+        time:

@@ -40,7 +40,12 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_state_change_event,
+    async_track_time_change,
+    async_track_time_interval,
+)
 from homeassistant.helpers.selector import (
     EntitySelector,
     EntitySelectorConfig,
@@ -81,6 +86,7 @@ ROOM_IGNORE = "-"
 STORE_VERSION = 1
 SERVICE_START = "vacuum_start"
 SERVICE_MARK = "vacuum_mark_cleaned"
+SERVICE_SCHEDULE = "vacuum_schedule"
 
 
 async def async_get_rooms(hass: HomeAssistant, entity_id: str) -> dict[str, str]:
@@ -151,7 +157,7 @@ class VacuumModule(HomeToolsModule):
     key = "vacuum"
     name = "Saugroboter & Raumreinigung"
     title = "Saugen"
-    platforms = (Platform.SENSOR, Platform.BINARY_SENSOR, Platform.SWITCH)
+    platforms = (Platform.SENSOR, Platform.BINARY_SENSOR, Platform.SWITCH, Platform.TIME)
     default_options = {
         "robots": [],
         "no_mop": [],
@@ -173,6 +179,10 @@ class VacuumModule(HomeToolsModule):
         self._save_lock = asyncio.Lock()
         self._rooms_cache: dict[str, dict[str, str]] = {}  # Roboter -> {Raum-ID: Raumname}, letzter bekannter Stand
         self._active: dict[str, dict[str, Any]] = {}
+        self.schedules: dict[str, dict[str, Any]] = {}
+        self.schedule_mop = False
+        self._flag_listeners: list[Callable[[], None]] = []
+        self.queue: dict[str, list[list[str]]] = {}
         self._repeat_listeners: list[Callable[[], None]] = []
         self._store: Store = Store(hass, STORE_VERSION, f"{DOMAIN}.{self.uid_base}.vacuum")
         self._adders: dict[Platform, AddEntitiesCallback] = {}
@@ -291,12 +301,15 @@ class VacuumModule(HomeToolsModule):
         self.repeat_twice = bool(stored.get("repeat_twice", False))
         self._rooms_cache = dict(stored.get("rooms", {}))
         self._active = dict(stored.get("active", {}))  # Roboter -> {job, started}: laufender Auftrag, übersteht Neustarts
+        self.schedule_mop = bool(stored.get("schedule_mop", False))
+        self.schedules = dict(stored.get("schedules", {}))  # Bereich -> {on, t1, t2}: Daueraufträge
+        self.queue = {k: [list(j) for j in v] for k, v in (stored.get("queue") or {}).items()}  # Roboter -> wartende Aufträge
         self._register_services()
         self.async_on_unload(async_at_started(self.hass, self._async_build))
 
     async def async_unload(self) -> None:
         await self._async_persist()
-        for service in (SERVICE_START, SERVICE_MARK):
+        for service in (SERVICE_START, SERVICE_MARK, SERVICE_SCHEDULE):
             if self.hass.services.has_service(DOMAIN, service):
                 self.hass.services.async_remove(DOMAIN, service)
         await super().async_unload()
@@ -332,6 +345,8 @@ class VacuumModule(HomeToolsModule):
         for robot in self.robots.values():
             self._start_tracking(robot)
         self.async_on_unload(async_track_time_interval(hass, self._tick, timedelta(minutes=30)))
+        # Daueraufträge: jede Minute prüfen
+        self.async_on_unload(async_track_time_change(hass, self._minute, second=0))
         # Fortschritt laufender Aufträge regelmäßig neu berechnen
         self.async_on_unload(async_track_time_interval(hass, self._tick_running, timedelta(seconds=30)))
 
@@ -442,6 +457,8 @@ class VacuumModule(HomeToolsModule):
                 if (result := tr.state_changed(new.state, ts)) is not None:
                     self._active.pop(robot.entity_id, None)
                     self._store_result(result)
+                if self.queue.get(robot.entity_id):
+                    self.hass.async_create_task(self._async_process_queue())
                 elif tr.run is not None and not self._active.get(robot.entity_id, {}).get("started"):
                     self._active[robot.entity_id] = {"job": sorted(tr.run.job), "started": tr.run.started}
                     self._save()
@@ -495,7 +512,8 @@ class VacuumModule(HomeToolsModule):
                 {"records": {a: [r.as_dict() for r in recs] for a, recs in self.records.items()},
                  "selected": self.selected, "repeat_twice": self.repeat_twice,
                  "rooms": {**(stored.get("rooms") or {}), **self._rooms_cache},
-                 "active": self._active}
+                 "active": self._active, "schedules": self.schedules, "queue": self.queue,
+                 "schedule_mop": self.schedule_mop}
             )
 
     @callback
@@ -513,6 +531,61 @@ class VacuumModule(HomeToolsModule):
                 self._schedule_room_retry(robots, attempt + 1)
 
         self.async_on_unload(async_call_later(self.hass, 60, _retry))
+
+    # ---- Daueraufträge ---------------------------------------------------
+
+    def schedule(self, area: str) -> dict[str, Any]:
+        return self.schedules.setdefault(area, {"on": False, "t1": None, "t2": None})
+
+    @callback
+    def set_schedule(self, area: str, key: str, value: Any) -> None:
+        self.schedule(area)[key] = value
+        self._notify_area(area)
+        self._save()
+
+    @callback
+    def set_schedule_mop(self, value: bool) -> None:
+        self.schedule_mop = value
+        for listener in list(self._flag_listeners):
+            listener()
+        self._save()
+
+    def flag_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
+        self._flag_listeners.append(listener)
+        return lambda: self._flag_listeners.remove(listener)
+
+    async def _minute(self, _now: datetime) -> None:
+        now = dt_util.now()
+        hm = f"{now.hour:02d}:{now.minute:02d}"
+        due = sorted(a for a, c in self.schedules.items()
+                     if c.get("on") and a in self.areas and hm in (c.get("t1"), c.get("t2")))
+        if due:
+            _LOGGER.info("Dauerauftrag %s: %s", hm, due)
+            for robot, job in self._split_jobs(due).items():
+                self.queue.setdefault(robot, []).append(sorted(job))
+            self._save()
+        await self._async_process_queue()
+
+    def _robot_free(self, robot: Robot) -> bool:
+        st = self.hass.states.get(robot.entity_id)
+        busy = st is None or st.state in ("cleaning", "paused", "returning", "error", "unavailable")
+        return not busy and robot.tracker.run is None and not robot.tracker.pending_job
+
+    async def _async_process_queue(self) -> None:
+        """Wartende Aufträge starten, sobald ihr Roboter frei ist."""
+        changed = False
+        for entity_id, waiting in self.queue.items():
+            robot = self.robots.get(entity_id)
+            if not waiting or robot is None or not self._robot_free(robot):
+                continue
+            job = set(waiting.pop(0))
+            changed = True
+            _LOGGER.info("Starte wartenden Auftrag für %s: %s", entity_id, sorted(job))
+            # Daueraufträge: Schalter "Daueraufträge wischen" bestimmt den Modus (nur wischfähige Roboter)
+            await self._async_start_jobs({entity_id: job}, clean_mode="vac_and_mop" if self.schedule_mop else "vacuum")
+            robot.notify()
+        if changed:
+            self._save()
 
     @callback
     def _tick_running(self, _now: datetime) -> None:
@@ -577,11 +650,27 @@ class VacuumModule(HomeToolsModule):
         self.hass.services.async_register(DOMAIN, SERVICE_START, self._svc_start, schema=start_schema,
                                           supports_response=SupportsResponse.OPTIONAL)
         self.hass.services.async_register(DOMAIN, SERVICE_MARK, self._svc_mark, schema=mark_schema)
+        schedule_schema = vol.Schema({
+            vol.Required("areas"): vol.All(cv.ensure_list, [cv.string]),
+            vol.Optional("enabled"): cv.boolean,
+            vol.Optional("time1"): vol.Any(None, "", cv.string),
+            vol.Optional("time2"): vol.Any(None, "", cv.string),
+        })
+        self.hass.services.async_register(DOMAIN, SERVICE_SCHEDULE, self._svc_schedule, schema=schedule_schema)
 
     async def _svc_start(self, call: ServiceCall) -> dict[str, Any]:
         areas = self._resolve_areas(call.data["areas"]) if call.data.get("areas") else [a for a, on in self.selected.items() if on]
         if not areas:
             raise HomeAssistantError("Keine Räume ausgewählt")
+        jobs = self._split_jobs(areas)
+        started = await self._async_start_jobs(jobs, call.data.get("repeat"), call.data.get("fan_speed"), call.data.get("clean_mode"))
+        for area in areas:
+            if self.selected.get(area):
+                self.set_selected(area, False)
+        return {"started": started}
+
+    def _split_jobs(self, areas: list[str]) -> dict[str, set[str]]:
+        """Räume auf die zuständigen Roboter verteilen."""
         jobs: dict[str, set[str]] = {}
         for area in areas:
             robot = self.robot_for_area(area)
@@ -589,35 +678,35 @@ class VacuumModule(HomeToolsModule):
                 _LOGGER.warning("Für Raum %s ist kein Roboter zugeordnet", area)
                 continue
             jobs.setdefault(robot.entity_id, set()).add(area)
-            # Raum, zu dem dieser mitläuft, ebenfalls (und umgekehrt die mitlaufenden)
             jobs[robot.entity_id].update(x for x in self.companions.get(area, []))
+        return jobs
+
+    async def _async_start_jobs(self, jobs: dict[str, set[str]], repeat: Any = None, fan_speed: str | None = None,
+                                clean_mode: str | None = None) -> dict[str, Any]:
         started = {}
         for entity_id, job in jobs.items():
             robot = self.robots[entity_id]
             segs = sorted({s for a in job for s in robot.segments.get(a, [])})
             if not segs:
                 continue
-            if robot.mode_select and call.data.get("clean_mode") and robot.can_mop:
+            if robot.mode_select and clean_mode and robot.can_mop:
                 await self.hass.services.async_call("select", "select_option",
-                    {ATTR_ENTITY_ID: robot.mode_select, "option": call.data["clean_mode"]}, blocking=True)
-            if call.data.get("fan_speed"):
+                    {ATTR_ENTITY_ID: robot.mode_select, "option": clean_mode}, blocking=True)
+            if fan_speed:
                 await self.hass.services.async_call("vacuum", "set_fan_speed",
-                    {ATTR_ENTITY_ID: entity_id, "fan_speed": call.data["fan_speed"]}, blocking=True)
+                    {ATTR_ENTITY_ID: entity_id, "fan_speed": fan_speed}, blocking=True)
             robot.tracker.set_job(job)
             self._active[entity_id] = {"job": sorted(job), "started": None}
             # Ohne Angabe gilt der Schalter "Doppelt saugen"
-            repeat = int(call.data.get("repeat") or (2 if self.repeat_twice else 1))
+            reps = int(repeat or (2 if self.repeat_twice else 1))
             # Einfache Form (Liste der Raum-IDs) funktioniert bei allen Roborock-Modellen;
             # Wiederholungen brauchen die erweiterte Form.
-            params: list[Any] = segs if repeat == 1 else [{"segments": segs, "repeat": repeat}]
+            params: list[Any] = segs if reps == 1 else [{"segments": segs, "repeat": reps}]
             await self.hass.services.async_call("vacuum", "send_command",
                 {ATTR_ENTITY_ID: entity_id, "command": "app_segment_clean", "params": params}, blocking=True)
             started[entity_id] = {"areas": sorted(job), "segments": segs}
             robot.notify()
-        for area in areas:
-            if self.selected.get(area):
-                self.set_selected(area, False)
-        return {"started": started}
+        return started
 
     def _resolve_areas(self, values: list[str]) -> list[str]:
         """Bereichs-IDs oder -Namen (beliebige Schreibweise) in area_ids umwandeln."""
@@ -631,6 +720,20 @@ class VacuumModule(HomeToolsModule):
         if unknown:
             raise HomeAssistantError(f"Unbekannte Bereiche: {', '.join(unknown)}")
         return out
+
+    async def _svc_schedule(self, call: ServiceCall) -> None:
+        """Dauerauftrag setzen: enabled, time1/time2 als "HH:MM" (leer = Zeit entfernen)."""
+        def norm(v: Any) -> str | None:
+            if not v:
+                return None
+            h, m = (int(x) for x in str(v).split(":")[:2])
+            return f"{h:02d}:{m:02d}"
+        for area in self._resolve_areas(call.data["areas"]):
+            if "enabled" in call.data:
+                self.set_schedule(area, "on", bool(call.data["enabled"]))
+            for key, field_ in (("t1", "time1"), ("t2", "time2")):
+                if field_ in call.data:
+                    self.set_schedule(area, key, norm(call.data[field_]))
 
     async def _svc_mark(self, call: ServiceCall) -> None:
         now = dt_util.utcnow().timestamp()
@@ -659,5 +762,9 @@ class VacuumModule(HomeToolsModule):
             from .binary_sensor import AreaDueSensor  # noqa: PLC0415
             add([AreaDueSensor(self, area) for area in self.areas])
         elif platform is Platform.SWITCH:
-            from .switch import AreaJobSwitch, RepeatSwitch  # noqa: PLC0415
-            add([AreaJobSwitch(self, area) for area in self.areas] + [RepeatSwitch(self)])
+            from .switch import AreaJobSwitch, RepeatSwitch, ScheduleMopSwitch, ScheduleSwitch  # noqa: PLC0415
+            add([AreaJobSwitch(self, area) for area in self.areas] + [ScheduleSwitch(self, area) for area in self.areas]
+                + [RepeatSwitch(self), ScheduleMopSwitch(self)])
+        elif platform is Platform.TIME:
+            from .time import ScheduleTime  # noqa: PLC0415
+            add([ScheduleTime(self, area, n) for area in self.areas for n in (1, 2)])

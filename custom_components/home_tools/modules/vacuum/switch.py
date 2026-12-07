@@ -72,3 +72,57 @@ class RepeatSwitch(SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         self._module.set_repeat_twice(False)
+
+
+class ScheduleSwitch(AreaEntity, SwitchEntity):
+    """Dauerauftrag des Raums an/aus (Zeiten: time.<raum>_dauerauftrag_1/_2)."""
+
+    _attr_icon = "mdi:calendar-clock"
+
+    def __init__(self, module: VacuumModule, area: str) -> None:
+        super().__init__(module, area, "dauerauftrag", "Dauerauftrag", "switch")
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self._module.schedule(self._area).get("on"))
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        self._module.set_schedule(self._area, "on", True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        self._module.set_schedule(self._area, "on", False)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        c = self._module.schedule(self._area)
+        return {"times": [t for t in (c.get("t1"), c.get("t2")) if t]}
+
+
+class ScheduleMopSwitch(SwitchEntity):
+    """Daueraufträge mit Wischen (gilt für alle Daueraufträge, nur wischfähige Roboter)."""
+
+    _attr_has_entity_name = False
+    _attr_should_poll = False
+    _attr_icon = "mdi:water-outline"
+    _attr_name = "Daueraufträge wischen"
+
+    def __init__(self, module: VacuumModule) -> None:
+        self._module = module
+        self.entity_id = "switch.saugen_dauerauftrag_wischen"
+        self._attr_unique_id = module.unique_id("schedule_mop")
+        area = next((r.area_id for r in module.robots.values() if r.area_id), None)
+        if area:
+            self._attr_device_info = module_device_info(module.hass, module.entry, area, module.key, DEVICE_NAME)
+
+    async def async_added_to_hass(self) -> None:
+        self.async_on_remove(self._module.flag_listener(self.async_write_ha_state))
+
+    @property
+    def is_on(self) -> bool:
+        return self._module.schedule_mop
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        self._module.set_schedule_mop(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        self._module.set_schedule_mop(False)
