@@ -13,7 +13,7 @@ im Optionsmenü einzeln an- und abschalten.
 ## Modul: Aktive Szene pro Raum
 
 Zeigt pro Raum (Bereich) die gerade aktive Szene an. Für jeden Bereich mit
-mindestens einer Szene entsteht ein Dienst **Aktive Szene**, der dem Raum
+mindestens einer Szene entsteht ein Dienst **Szenen**, der dem Raum
 zugeordnet ist, mit dem Sensor `sensor.[raum]_aktiveszene`,
 z. B. `sensor.wohnzimmer_aktiveszene` → `Fernsehabend`.
 
@@ -29,7 +29,7 @@ dazu. Das Modul erkennt pro Lauf, welche Räume wirklich gereinigt wurden
 (Mindestzeit im Raum, ohne Fehler) und speichert pro Raum dauerhaft, wann
 gesaugt bzw. gewischt wurde.
 
-Pro Raum: `sensor.[raum]_zuletztgesaugt`, `sensor.[raum]_zuletztgewischt`,
+Pro Raum ein Dienst **Saugen** mit `sensor.[raum]_zuletztgesaugt`, `sensor.[raum]_zuletztgewischt`,
 `sensor.[raum]_reinigungen`, `binary_sensor.[raum]_reinigungfaellig`,
 `switch.[raum]_saugauftrag`. Pro Roboter: `sensor.[roboter]_auftrag`.
 Aktionen: `home_tools.vacuum_start`, `home_tools.vacuum_mark_cleaned`.

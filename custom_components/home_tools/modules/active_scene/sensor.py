@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
     from . import ActiveSceneModule, AreaTracker
 
-DEVICE_NAME = "Aktive Szene"
+DEVICE_NAME = "Szenen"
 
 
 def sensor_entity_id(hass: HomeAssistant, area_id: str) -> str:
@@ -25,7 +25,7 @@ class ActiveSceneSensor(SensorEntity):
     """Name der aktiven Szene eines Bereichs."""
 
     _attr_has_entity_name = True
-    _attr_name = None  # Entität heißt wie das Gerät: "Aktive Szene"
+    _attr_name = "Aktive Szene"
     _attr_should_poll = False
 
     def __init__(self, module: ActiveSceneModule, tracker: AreaTracker) -> None:

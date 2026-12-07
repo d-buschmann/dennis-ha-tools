@@ -8,11 +8,11 @@
 * Erfolgreich = Roboter war während des Saugens mindestens die Mindestzeit im
   Raum und der Lauf endete ohne Fehler im Dock.
 
-Entitäten pro Raum (Gerät "Raumreinigung"):
+Entitäten pro Raum (Gerät "Saugen"):
   sensor.<raum>_zuletztgesaugt, sensor.<raum>_zuletztgewischt,
   sensor.<raum>_reinigungen, binary_sensor.<raum>_reinigungfaellig,
   switch.<raum>_saugauftrag
-Pro Roboter (Gerät "Saugauftrag"): sensor.<roboter>_auftrag
+Pro Roboter (am Gerät "Saugen" seines Raums): sensor.<roboter>_auftrag
 Aktionen: home_tools.vacuum_start, home_tools.vacuum_mark_cleaned
 """
 

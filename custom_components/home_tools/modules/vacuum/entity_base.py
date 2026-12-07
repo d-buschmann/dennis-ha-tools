@@ -11,11 +11,11 @@ from ...core.devices import area_slug, module_device_info
 if TYPE_CHECKING:
     from . import VacuumModule
 
-DEVICE_NAME = "Raumreinigung"
+DEVICE_NAME = "Saugen"
 
 
 class AreaEntity(Entity):
-    """Entität eines Raums, hängt am Gerät "Raumreinigung" des Bereichs."""
+    """Entität eines Raums, hängt am Gerät "Saugen" des Bereichs."""
 
     _attr_has_entity_name = True
     _attr_should_poll = False

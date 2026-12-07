@@ -10,8 +10,8 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
 from ...const import DOMAIN, MANUFACTURER
-from ...core.devices import area_name
-from .entity_base import AreaEntity
+from ...core.devices import module_device_info
+from .entity_base import DEVICE_NAME, AreaEntity
 from .tracker import KIND_BOTH, KIND_MOP, KIND_VACUUM, day_map, last_time
 
 if TYPE_CHECKING:
@@ -74,7 +74,6 @@ class RobotJobSensor(SensorEntity):
 
     _attr_has_entity_name = True
     _attr_should_poll = False
-    _attr_name = None
     _attr_icon = "mdi:clipboard-list-outline"
 
     def __init__(self, module: VacuumModule, robot: Robot) -> None:
@@ -83,14 +82,15 @@ class RobotJobSensor(SensorEntity):
         obj = robot.entity_id.split(".", 1)[1]
         self.entity_id = f"sensor.{obj}_auftrag"
         self._attr_unique_id = module.unique_id(f"robot_{slugify(robot.entity_id)}")
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, f"{module.entry.entry_id}_{module.key}_robot_{robot.entity_id}")},
-            name=f"Saugauftrag {area_name(module.hass, robot.area_id)}" if robot.area_id else "Saugauftrag",
-            manufacturer=MANUFACTURER,
-            model="Saugauftrag",
-            entry_type=DeviceEntryType.SERVICE,
-            suggested_area=None,
-        )
+        self._attr_name = "Saugauftrag"
+        # Am Gerät "Saugen" des Raums, in dem der Roboter steht – so gibt es pro
+        # Raum genau zwei Dienste: "Szenen" und "Saugen".
+        if robot.area_id:
+            self._attr_device_info = module_device_info(module.hass, module.entry, robot.area_id, module.key, DEVICE_NAME)
+        else:
+            self._attr_device_info = DeviceInfo(
+                identifiers={(DOMAIN, f"{module.entry.entry_id}_{module.key}_robot_{robot.entity_id}")},
+                name=DEVICE_NAME, manufacturer=MANUFACTURER, model=DEVICE_NAME, entry_type=DeviceEntryType.SERVICE)
 
     async def async_added_to_hass(self) -> None:
         self._robot.listeners.append(self.async_write_ha_state)

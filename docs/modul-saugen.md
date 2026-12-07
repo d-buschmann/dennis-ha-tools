@@ -52,7 +52,7 @@ nicht erreicht) oder `fehler`.
 
 ## Entitäten
 
-Pro Raum (Gerät **Raumreinigung** im Bereich):
+Pro Raum (Gerät **Saugen** im Bereich):
 
 | Entität | Inhalt |
 |---|---|
@@ -62,7 +62,7 @@ Pro Raum (Gerät **Raumreinigung** im Bereich):
 | `binary_sensor.<raum>_reinigungfaellig` | an, wenn länger als „fällig nach“ nicht gereinigt |
 | `switch.<raum>_saugauftrag` | Raum für den nächsten Auftrag auswählen (ersetzt `input_boolean`) |
 
-Pro Roboter (Gerät **Saugauftrag <Bereich>**): `sensor.<roboter>_auftrag` –
+Pro Roboter (am Gerät **Saugen** des Raums, in dem er steht): `sensor.<roboter>_auftrag` –
 `bereit`/`läuft`/`fertig`/`unvollständig`/`fehler`, Attribute `job`,
 `cleaned_so_far`, `last_cleaned`, `last_missing`, `segments`, …
 
