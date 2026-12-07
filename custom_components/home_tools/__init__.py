@@ -115,11 +115,14 @@ def _adopt_registry_entries(hass: HomeAssistant, entry: ConfigEntry) -> None:
         return
     ent_reg = er.async_get(hass)
     for reg in list(ent_reg.entities.values()):
-        if reg.config_entry_id in others and str(reg.unique_id).startswith(prefixes):
+        if reg.platform == DOMAIN and reg.config_entry_id in others and str(reg.unique_id).startswith(prefixes):
             ent_reg.async_update_entity(reg.entity_id, config_entry_id=entry.entry_id)
     dev_reg = dr.async_get(hass)
     for device in list(dev_reg.devices.values()):
-        if not any(d == DOMAIN and str(i).startswith(prefixes) for d, i in device.identifiers):
+        if not any(
+            len(ident) >= 2 and ident[0] == DOMAIN and str(ident[1]).startswith(prefixes)
+            for ident in device.identifiers
+        ):
             continue
         for other in others & set(device.config_entries):
             dev_reg.async_update_device(
