@@ -12,7 +12,7 @@ from homeassistant.util import slugify
 from ...const import DOMAIN, MANUFACTURER
 from ...core.devices import module_device_info
 from .entity_base import DEVICE_NAME, AreaEntity
-from .tracker import KIND_BOTH, KIND_MOP, KIND_VACUUM, day_map, last_time
+from .tracker import KIND_BOTH, KIND_MOP, KIND_VACUUM, day_map, day_runs, last_time
 
 if TYPE_CHECKING:
     from . import Robot, VacuumModule
@@ -61,6 +61,8 @@ class AreaCountSensor(AreaEntity, SensorEntity):
             "area_id": self._area,
             "robot": robot.entity_id if robot else None,
             "days": self._days,  # {"2026-12-06": "v"|"m"|"b"}
+            # einzelne Reinigungen pro Tag: {"2026-12-06": ["v", "m"]}
+            "runs": day_runs(self.records, int(self._module.option("count_days")), dt_util.now()),
             "history": [
                 {"time": dt_util.as_local(dt_util.utc_from_timestamp(r.start)).isoformat(),
                  "kind": r.kind, "minutes": round(r.seconds / 60, 1), "robot": r.robot, "success": r.success}

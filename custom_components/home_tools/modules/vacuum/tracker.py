@@ -254,6 +254,19 @@ def day_map(records: list[CleanRecord], days: int, now: datetime) -> dict[str, s
     return dict(sorted(out.items()))
 
 
+def day_runs(records: list[CleanRecord], days: int, now: datetime) -> dict[str, list[str]]:
+    """Datum (lokal, ISO) -> Arten der einzelnen erfolgreichen Reinigungen, zeitlich sortiert."""
+    start = (now - timedelta(days=days - 1)).date()
+    out: dict[str, list[str]] = {}
+    for r in sorted(records, key=lambda x: x.start):
+        if not r.success:
+            continue
+        d = datetime.fromtimestamp(r.start, tz=now.tzinfo).date()
+        if d >= start:
+            out.setdefault(d.isoformat(), []).append(r.kind)
+    return dict(sorted(out.items()))
+
+
 def prune(records: list[CleanRecord], keep_days: int, now: float) -> list[CleanRecord]:
     limit = now - keep_days * 86400
     return [r for r in records if r.start >= limit]

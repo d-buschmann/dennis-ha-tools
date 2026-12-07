@@ -34,3 +34,16 @@ def test_daymap():
     recs=[t.CleanRecord("flur",now.timestamp()-86400,300,"v","x",True),t.CleanRecord("flur",now.timestamp()-86000,300,"m","x",True),t.CleanRecord("flur",now.timestamp()-20*86400,300,"v","x",True)]
     assert t.day_map(recs,10,now)=={"2026-12-06":"b"}
     assert t.last_time(recs,{"m","b"}) is not None
+
+
+def test_day_runs():
+    CleanRecord, day_runs = t.CleanRecord, t.day_runs
+    now = datetime(2026, 12, 7, 12, tzinfo=timezone.utc)
+    t = now.timestamp()
+    recs = [CleanRecord("flur", t - 3600, 600, "v", "r", True),
+            CleanRecord("flur", t - 7200, 600, "m", "r", True),
+            CleanRecord("flur", t - 5000, 600, "v", "r", False),
+            CleanRecord("flur", t - 86400 * 2, 600, "b", "r", True)]
+    out = day_runs(recs, 10, now)
+    assert out["2026-12-07"] == ["m", "v"]
+    assert out["2026-12-05"] == ["b"]
