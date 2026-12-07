@@ -125,6 +125,7 @@ class _Run:
     first_seen: dict[str, float] = field(default_factory=dict)
     kinds: dict[str, str] = field(default_factory=dict)
     error: bool = False
+    auto_job: bool = False  # außerhalb des Moduls gestartet: Auftrag = besuchte Räume
 
 
 class RunTracker:
@@ -147,8 +148,9 @@ class RunTracker:
     def set_job(self, areas: set[str]) -> None:
         """Vom Modul gestarteter Auftrag; gilt für den nächsten Lauf."""
         self.pending_job = set(areas)
-        if self.run is not None and not self.run.job:
+        if self.run is not None and (not self.run.job or self.run.auto_job):
             self.run.job = set(areas)
+            self.run.auto_job = False
 
     def mode_changed(self, mode: str | None, now: float) -> None:
         self._close(now)
@@ -158,7 +160,12 @@ class RunTracker:
     def room_changed(self, area: str | None, now: float) -> None:
         self._close(now)
         self.area = area
+        self._track_visit()
         self._open(now)
+
+    def _track_visit(self) -> None:
+        if self.run is not None and self.run.auto_job and self.area and self.state in CLEANING_STATES:
+            self.run.job.add(self.area)
 
     def error_changed(self, is_error: bool) -> None:
         if is_error and self.run is not None:
@@ -169,12 +176,13 @@ class RunTracker:
         self.state = state
         result = None
         if state in CLEANING_STATES and self.run is None:
-            self.run = _Run(started=now, job=set(self.pending_job))
+            self.run = _Run(started=now, job=set(self.pending_job), auto_job=not self.pending_job)
             self.pending_job = set()
         elif self.run is not None and state in ERROR_STATES:
             self.run.error = True
         elif self.run is not None and state in END_STATES:
             result = self._finish(now)
+        self._track_visit()
         self._open(now)
         return result
 

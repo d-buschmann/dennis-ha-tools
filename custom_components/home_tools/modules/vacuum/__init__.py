@@ -172,6 +172,7 @@ class VacuumModule(HomeToolsModule):
         self.repeat_twice = False
         self._save_lock = asyncio.Lock()
         self._rooms_cache: dict[str, dict[str, str]] = {}  # Roboter -> {Raum-ID: Raumname}, letzter bekannter Stand
+        self._active: dict[str, dict[str, Any]] = {}
         self._repeat_listeners: list[Callable[[], None]] = []
         self._store: Store = Store(hass, STORE_VERSION, f"{DOMAIN}.{self.uid_base}.vacuum")
         self._adders: dict[Platform, AddEntitiesCallback] = {}
@@ -289,6 +290,7 @@ class VacuumModule(HomeToolsModule):
         self.selected = dict(stored.get("selected", {}))
         self.repeat_twice = bool(stored.get("repeat_twice", False))
         self._rooms_cache = dict(stored.get("rooms", {}))
+        self._active = dict(stored.get("active", {}))  # Roboter -> {job, started}: laufender Auftrag, übersteht Neustarts
         self._register_services()
         self.async_on_unload(async_at_started(self.hass, self._async_build))
 
@@ -412,7 +414,14 @@ class VacuumModule(HomeToolsModule):
         if robot.mode_select and (s := self.hass.states.get(robot.mode_select)):
             tr.mode_changed(s.state, now)
         if s := self.hass.states.get(robot.entity_id):
+            saved = self._active.get(robot.entity_id)
+            if saved and s.state in ("cleaning", "paused", "returning", "error", "segment_cleaning", "zoned_cleaning"):
+                tr.pending_job = set(saved.get("job") or [])
             tr.state_changed(s.state, now)
+            if saved and tr.run is not None and saved.get("started"):
+                tr.run.started = float(saved["started"])
+            elif saved and tr.run is None:
+                self._active.pop(robot.entity_id, None)
 
         entities = [e for e in (robot.entity_id, robot.room_sensor, robot.mode_select, robot.error_sensor) if e]
 
@@ -431,7 +440,11 @@ class VacuumModule(HomeToolsModule):
                 tr.error_changed(new.state not in ("none", "ok", "unknown", "unavailable", ""))
             elif eid == robot.entity_id:
                 if (result := tr.state_changed(new.state, ts)) is not None:
+                    self._active.pop(robot.entity_id, None)
                     self._store_result(result)
+                elif tr.run is not None and not self._active.get(robot.entity_id, {}).get("started"):
+                    self._active[robot.entity_id] = {"job": sorted(tr.run.job), "started": tr.run.started}
+                    self._save()
             robot.notify()
 
         self.async_on_unload(async_track_state_change_event(self.hass, entities, _changed))
@@ -481,7 +494,8 @@ class VacuumModule(HomeToolsModule):
             await self._store.async_save(
                 {"records": {a: [r.as_dict() for r in recs] for a, recs in self.records.items()},
                  "selected": self.selected, "repeat_twice": self.repeat_twice,
-                 "rooms": {**(stored.get("rooms") or {}), **self._rooms_cache}}
+                 "rooms": {**(stored.get("rooms") or {}), **self._rooms_cache},
+                 "active": self._active}
             )
 
     @callback
@@ -590,6 +604,7 @@ class VacuumModule(HomeToolsModule):
                 await self.hass.services.async_call("vacuum", "set_fan_speed",
                     {ATTR_ENTITY_ID: entity_id, "fan_speed": call.data["fan_speed"]}, blocking=True)
             robot.tracker.set_job(job)
+            self._active[entity_id] = {"job": sorted(job), "started": None}
             # Ohne Angabe gilt der Schalter "Doppelt saugen"
             repeat = int(call.data.get("repeat") or (2 if self.repeat_twice else 1))
             # Einfache Form (Liste der Raum-IDs) funktioniert bei allen Roborock-Modellen;

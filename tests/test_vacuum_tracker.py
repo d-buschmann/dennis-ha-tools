@@ -88,3 +88,14 @@ def test_room_progress_und_restzeit():
     exp = {"flur": 600, "kuche": 600}
     assert tr.room_progress(exp, 900) == {"flur": 100, "kuche": 50}
     assert tr.remaining_minutes(exp, 900) == 5
+
+
+def test_auftrag_von_aussen_besuchte_raeume():
+    tr = t.RunTracker("vacuum.x", True, 60)
+    tr.room_changed("kuche", 0)
+    tr.state_changed("cleaning", 0)
+    assert tr.current_job == ["kuche"]
+    tr.room_changed("flur", 300)
+    assert tr.current_job == ["flur", "kuche"]
+    tr.set_job({"kuche"})                      # nachträglich bekannter Auftrag ersetzt die Schätzung
+    assert tr.current_job == ["kuche"]
