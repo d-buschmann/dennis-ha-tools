@@ -41,6 +41,12 @@ vacuum_schedule:
     enabled:
       selector:
         boolean:
+    enabled1:
+      selector:
+        boolean:
+    enabled2:
+      selector:
+        boolean:
     time1:
       selector:
         time:

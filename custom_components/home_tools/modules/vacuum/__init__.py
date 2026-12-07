@@ -535,7 +535,12 @@ class VacuumModule(HomeToolsModule):
     # ---- Daueraufträge ---------------------------------------------------
 
     def schedule(self, area: str) -> dict[str, Any]:
-        return self.schedules.setdefault(area, {"on": False, "t1": None, "t2": None})
+        c = self.schedules.setdefault(area, {"on1": False, "on2": False, "t1": None, "t2": None})
+        if "on" in c:  # alte Form (ein Schalter für beide Zeiten)
+            on = bool(c.pop("on"))
+            c.setdefault("on1", on)
+            c.setdefault("on2", on)
+        return c
 
     @callback
     def set_schedule(self, area: str, key: str, value: Any) -> None:
@@ -557,8 +562,8 @@ class VacuumModule(HomeToolsModule):
     async def _minute(self, _now: datetime) -> None:
         now = dt_util.now()
         hm = f"{now.hour:02d}:{now.minute:02d}"
-        due = sorted(a for a, c in self.schedules.items()
-                     if c.get("on") and a in self.areas and hm in (c.get("t1"), c.get("t2")))
+        due = sorted(a for a in list(self.schedules) if a in self.areas
+                     and any(self.schedule(a).get(f"on{n}") and self.schedule(a).get(f"t{n}") == hm for n in (1, 2)))
         if due:
             _LOGGER.info("Dauerauftrag %s: %s", hm, due)
             for robot, job in self._split_jobs(due).items():
@@ -653,6 +658,8 @@ class VacuumModule(HomeToolsModule):
         schedule_schema = vol.Schema({
             vol.Required("areas"): vol.All(cv.ensure_list, [cv.string]),
             vol.Optional("enabled"): cv.boolean,
+            vol.Optional("enabled1"): cv.boolean,
+            vol.Optional("enabled2"): cv.boolean,
             vol.Optional("time1"): vol.Any(None, "", cv.string),
             vol.Optional("time2"): vol.Any(None, "", cv.string),
         })
@@ -730,7 +737,11 @@ class VacuumModule(HomeToolsModule):
             return f"{h:02d}:{m:02d}"
         for area in self._resolve_areas(call.data["areas"]):
             if "enabled" in call.data:
-                self.set_schedule(area, "on", bool(call.data["enabled"]))
+                self.set_schedule(area, "on1", bool(call.data["enabled"]))
+                self.set_schedule(area, "on2", bool(call.data["enabled"]))
+            for n in (1, 2):
+                if f"enabled{n}" in call.data:
+                    self.set_schedule(area, f"on{n}", bool(call.data[f"enabled{n}"]))
             for key, field_ in (("t1", "time1"), ("t2", "time2")):
                 if field_ in call.data:
                     self.set_schedule(area, key, norm(call.data[field_]))
@@ -764,6 +775,7 @@ class VacuumModule(HomeToolsModule):
         elif platform is Platform.SWITCH:
             from .switch import AreaJobSwitch, RepeatSwitch, ScheduleMopSwitch, ScheduleSwitch  # noqa: PLC0415
             add([AreaJobSwitch(self, area) for area in self.areas] + [ScheduleSwitch(self, area) for area in self.areas]
+                + [ScheduleSwitch(self, area, n) for area in self.areas for n in (1, 2)]
                 + [RepeatSwitch(self), ScheduleMopSwitch(self)])
         elif platform is Platform.TIME:
             from .time import ScheduleTime  # noqa: PLC0415

@@ -116,6 +116,14 @@
         "time2": {
           "name": "Time 2",
           "description": "HH:MM"
+        },
+        "enabled1": {
+          "name": "Time 1 enabled",
+          "description": ""
+        },
+        "enabled2": {
+          "name": "Time 2 enabled",
+          "description": ""
         }
       }
     }

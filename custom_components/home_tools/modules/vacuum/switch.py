@@ -75,27 +75,35 @@ class RepeatSwitch(SwitchEntity):
 
 
 class ScheduleSwitch(AreaEntity, SwitchEntity):
-    """Dauerauftrag des Raums an/aus (Zeiten: time.<raum>_dauerauftrag_1/_2)."""
+    """Dauerauftrag des Raums: n=None schaltet beide Zeiten, n=1/2 die jeweilige Zeit.
+
+    switch.<raum>_dauerauftrag, switch.<raum>_dauerauftrag_1, switch.<raum>_dauerauftrag_2
+    """
 
     _attr_icon = "mdi:calendar-clock"
 
-    def __init__(self, module: VacuumModule, area: str) -> None:
-        super().__init__(module, area, "dauerauftrag", "Dauerauftrag", "switch")
+    def __init__(self, module: VacuumModule, area: str, n: int | None = None) -> None:
+        suffix, name = ("dauerauftrag", "Dauerauftrag") if n is None else (f"dauerauftrag_{n}", f"Dauerauftrag Zeit {n} aktiv")
+        super().__init__(module, area, suffix, name, "switch")
+        self._slots = (1, 2) if n is None else (n,)
 
     @property
     def is_on(self) -> bool:
-        return bool(self._module.schedule(self._area).get("on"))
+        c = self._module.schedule(self._area)
+        return any(c.get(f"on{n}") for n in self._slots)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        self._module.set_schedule(self._area, "on", True)
+        for n in self._slots:
+            self._module.set_schedule(self._area, f"on{n}", True)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        self._module.set_schedule(self._area, "on", False)
+        for n in self._slots:
+            self._module.set_schedule(self._area, f"on{n}", False)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         c = self._module.schedule(self._area)
-        return {"times": [t for t in (c.get("t1"), c.get("t2")) if t]}
+        return {"times": [c[f"t{n}"] for n in self._slots if c.get(f"on{n}") and c.get(f"t{n}")]}
 
 
 class ScheduleMopSwitch(SwitchEntity):
