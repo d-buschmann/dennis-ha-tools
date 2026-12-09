@@ -167,6 +167,8 @@ class VacuumModule(HomeToolsModule):
         "due_days": 3.0,
         "keep_days": 90.0,
         "count_days": 30.0,
+        "away_entity": "input_boolean.tools_nothome",
+        "away_delay": 20.0,
     }
 
     def __init__(self, hass: HomeAssistant, entry: Any) -> None:
@@ -208,6 +210,9 @@ class VacuumModule(HomeToolsModule):
             vol.Required(cls.opt_key("due_days"), default=current("due_days")): number(1, 60, 1, "d"),
             vol.Required(cls.opt_key("count_days"), default=current("count_days")): number(1, 365, 1, "d"),
             vol.Required(cls.opt_key("keep_days"), default=current("keep_days")): number(7, 730, 1, "d"),
+            # Abwesenheit: Räume mit „Abwesend“ werden x Minuten nach Einschalten dieser Entität gesaugt
+            vol.Optional(cls.opt_key("away_entity"), default=current("away_entity")): EntitySelector(EntitySelectorConfig()),
+            vol.Required(cls.opt_key("away_delay"), default=current("away_delay")): number(0, 240, 1, "min"),
         }
 
     @classmethod
@@ -345,6 +350,12 @@ class VacuumModule(HomeToolsModule):
         for robot in self.robots.values():
             self._start_tracking(robot)
         self.async_on_unload(async_track_time_interval(hass, self._tick, timedelta(minutes=30)))
+        # Abwesenheit: x Minuten nach dem Einschalten Räume mit „Abwesend“ saugen
+        self._away_timer: Callable[[], None] | None = None
+        away = self.option("away_entity")
+        if away:
+            self.async_on_unload(async_track_state_change_event(hass, [away], self._away_changed))
+            self.async_on_unload(self._cancel_away)
         # Daueraufträge: jede Minute prüfen
         self.async_on_unload(async_track_time_change(hass, self._minute, second=0))
         # Fortschritt laufender Aufträge regelmäßig neu berechnen
@@ -535,7 +546,8 @@ class VacuumModule(HomeToolsModule):
     # ---- Daueraufträge ---------------------------------------------------
 
     def schedule(self, area: str) -> dict[str, Any]:
-        c = self.schedules.setdefault(area, {"on1": False, "on2": False, "t1": None, "t2": None})
+        c = self.schedules.setdefault(area, {"on1": False, "on2": False, "t1": None, "t2": None, "away": False})
+        c.setdefault("away", False)
         if "on" in c:  # alte Form (ein Schalter für beide Zeiten)
             on = bool(c.pop("on"))
             c.setdefault("on1", on)
@@ -561,6 +573,39 @@ class VacuumModule(HomeToolsModule):
     def flag_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
         self._flag_listeners.append(listener)
         return lambda: self._flag_listeners.remove(listener)
+
+    @callback
+    def _cancel_away(self) -> None:
+        if self._away_timer:
+            self._away_timer()
+            self._away_timer = None
+
+    @callback
+    def _away_changed(self, event: Event) -> None:
+        new, old = event.data.get("new_state"), event.data.get("old_state")
+        if new is None:
+            return
+        if new.state == "on" and (old is None or old.state != "on"):
+            self._cancel_away()
+            delay = float(self.option("away_delay")) * 60
+            _LOGGER.info("Abwesend – Saugauftrag in %.0f min", delay / 60)
+            self._away_timer = async_call_later(self.hass, delay, self._away_due)
+        elif new.state != "on":
+            self._cancel_away()
+
+    async def _away_due(self, _now: datetime) -> None:
+        self._away_timer = None
+        st = self.hass.states.get(self.option("away_entity"))
+        if st is None or st.state != "on":
+            return
+        areas = sorted(a for a in list(self.schedules) if a in self.areas and self.schedule(a).get("away"))
+        if not areas:
+            return
+        _LOGGER.info("Abwesenheits-Auftrag: %s", areas)
+        for robot, job in self._split_jobs(areas).items():
+            self.queue.setdefault(robot, []).append(sorted(job))
+        self._save()
+        await self._async_process_queue()
 
     async def _minute(self, _now: datetime) -> None:
         now = dt_util.now()
@@ -663,6 +708,7 @@ class VacuumModule(HomeToolsModule):
             vol.Optional("enabled"): cv.boolean,
             vol.Optional("enabled1"): cv.boolean,
             vol.Optional("enabled2"): cv.boolean,
+            vol.Optional("away"): cv.boolean,
             vol.Optional("time1"): vol.Any(None, "", cv.string),
             vol.Optional("time2"): vol.Any(None, "", cv.string),
         })
@@ -742,6 +788,8 @@ class VacuumModule(HomeToolsModule):
             if "enabled" in call.data:
                 self.set_schedule(area, "on1", bool(call.data["enabled"]))
                 self.set_schedule(area, "on2", bool(call.data["enabled"]))
+            if "away" in call.data:
+                self.set_schedule(area, "away", bool(call.data["away"]))
             for n in (1, 2):
                 if f"enabled{n}" in call.data:
                     self.set_schedule(area, f"on{n}", bool(call.data[f"enabled{n}"]))
@@ -776,9 +824,10 @@ class VacuumModule(HomeToolsModule):
             from .binary_sensor import AreaDueSensor  # noqa: PLC0415
             add([AreaDueSensor(self, area) for area in self.areas])
         elif platform is Platform.SWITCH:
-            from .switch import AreaJobSwitch, RepeatSwitch, ScheduleMopSwitch, ScheduleSwitch  # noqa: PLC0415
+            from .switch import AreaJobSwitch, AwaySwitch, RepeatSwitch, ScheduleMopSwitch, ScheduleSwitch  # noqa: PLC0415
             add([AreaJobSwitch(self, area) for area in self.areas] + [ScheduleSwitch(self, area) for area in self.areas]
                 + [ScheduleSwitch(self, area, n) for area in self.areas for n in (1, 2)]
+                + [AwaySwitch(self, area) for area in self.areas]
                 + [RepeatSwitch(self), ScheduleMopSwitch(self)])
         elif platform is Platform.TIME:
             from .time import ScheduleTime  # noqa: PLC0415

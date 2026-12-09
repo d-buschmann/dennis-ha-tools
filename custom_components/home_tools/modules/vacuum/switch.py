@@ -134,3 +134,22 @@ class ScheduleMopSwitch(SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         self._module.set_schedule_mop(False)
+
+
+class AwaySwitch(AreaEntity, SwitchEntity):
+    """Raum saugen, wenn niemand zu Hause ist (x Minuten nach Einschalten der Abwesenheits-Entität)."""
+
+    _attr_icon = "mdi:home-export-outline"
+
+    def __init__(self, module: VacuumModule, area: str) -> None:
+        super().__init__(module, area, "dauerauftrag_abwesend", "Dauerauftrag bei Abwesenheit", "switch")
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self._module.schedule(self._area).get("away"))
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        self._module.set_schedule(self._area, "away", True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        self._module.set_schedule(self._area, "away", False)

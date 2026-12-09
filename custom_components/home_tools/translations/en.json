@@ -32,7 +32,9 @@
           "vacuum_min_minutes": "Minimum time in room",
           "vacuum_due_days": "Cleaning due after",
           "vacuum_count_days": "Period for \"cleanings\"",
-          "vacuum_keep_days": "Keep history"
+          "vacuum_keep_days": "Keep history",
+          "vacuum_away_entity": "Away entity",
+          "vacuum_away_delay": "Away delay"
         },
         "data_description": {
           "active_scene_tolerance": "Allowed deviation in percent, e.g. for brightness or colour.",
@@ -41,7 +43,9 @@
           "active_scene_area_fallback": "Only applies when all devices of the scene are in the same area.",
           "active_scene_off_state": "Takes precedence over scenes. Counts all lights in the area. Without (available) lights it is shown when no scene matches.",
           "vacuum_min_minutes": "Time the robot must have spent cleaning in a room for it to count.",
-          "vacuum_no_mop": "Every cleaning of these robots counts as vacuumed."
+          "vacuum_no_mop": "Every cleaning of these robots counts as vacuumed.",
+          "vacuum_away_entity": "When it turns on, all rooms marked 'away' are cleaned (after the delay, if still on).",
+          "vacuum_away_delay": "Minutes until start"
         }
       },
       "details": {
@@ -123,6 +127,10 @@
         },
         "enabled2": {
           "name": "Time 2 enabled",
+          "description": ""
+        },
+        "away": {
+          "name": "When away",
           "description": ""
         }
       }
