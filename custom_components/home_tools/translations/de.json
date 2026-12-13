@@ -33,8 +33,7 @@
           "vacuum_due_days": "Reinigung fällig nach",
           "vacuum_count_days": "Zeitraum für „Reinigungen“",
           "vacuum_keep_days": "Verlauf aufbewahren",
-          "vacuum_away_entity": "Abwesenheit (Entität)",
-          "vacuum_away_delay": "Abwesenheit: Verzögerung"
+          "vacuum_away_entity": "Abwesenheit (Entität)"
         },
         "data_description": {
           "active_scene_tolerance": "Erlaubte Abweichung in Prozent, z. B. bei Helligkeit oder Farbe.",
@@ -44,8 +43,7 @@
           "active_scene_off_state": "Hat Vorrang vor Szenen. Zählt alle Lichter des Bereichs. Ohne (erreichbare) Lichter erscheint der Text, wenn keine Szene passt.",
           "vacuum_min_minutes": "So lange muss der Roboter beim Saugen im Raum gewesen sein, damit er als gereinigt zählt.",
           "vacuum_no_mop": "Bei diesen Robotern zählt jede Reinigung als „gesaugt“.",
-          "vacuum_away_entity": "Wird sie eingeschaltet, werden alle Räume mit „Abwesend“ gesaugt (nach der Verzögerung, wenn sie dann noch an ist).",
-          "vacuum_away_delay": "Minuten bis zum Start"
+          "vacuum_away_entity": "Wird sie eingeschaltet, werden alle Räume mit „Abwesend“ gesaugt (nach der Verzögerung, wenn sie dann noch an ist)."
         }
       },
       "details": {

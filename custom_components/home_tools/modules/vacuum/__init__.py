@@ -157,7 +157,7 @@ class VacuumModule(HomeToolsModule):
     key = "vacuum"
     name = "Saugroboter & Raumreinigung"
     title = "Saugen"
-    platforms = (Platform.SENSOR, Platform.BINARY_SENSOR, Platform.SWITCH, Platform.TIME)
+    platforms = (Platform.SENSOR, Platform.BINARY_SENSOR, Platform.SWITCH, Platform.TIME, Platform.NUMBER)
     default_options = {
         "robots": [],
         "no_mop": [],
@@ -183,6 +183,7 @@ class VacuumModule(HomeToolsModule):
         self._active: dict[str, dict[str, Any]] = {}
         self.schedules: dict[str, dict[str, Any]] = {}
         self.schedule_mop = False
+        self.away_delay = 20.0
         self._flag_listeners: list[Callable[[], None]] = []
         self.queue: dict[str, list[list[str]]] = {}
         self._repeat_listeners: list[Callable[[], None]] = []
@@ -212,7 +213,6 @@ class VacuumModule(HomeToolsModule):
             vol.Required(cls.opt_key("keep_days"), default=current("keep_days")): number(7, 730, 1, "d"),
             # Abwesenheit: Räume mit „Abwesend“ werden x Minuten nach Einschalten dieser Entität gesaugt
             vol.Optional(cls.opt_key("away_entity"), default=current("away_entity")): EntitySelector(EntitySelectorConfig()),
-            vol.Required(cls.opt_key("away_delay"), default=current("away_delay")): number(0, 240, 1, "min"),
         }
 
     @classmethod
@@ -307,6 +307,8 @@ class VacuumModule(HomeToolsModule):
         self._rooms_cache = dict(stored.get("rooms", {}))
         self._active = dict(stored.get("active", {}))  # Roboter -> {job, started}: laufender Auftrag, übersteht Neustarts
         self.schedule_mop = bool(stored.get("schedule_mop", False))
+        # Verzögerung bei Abwesenheit: im Dashboard einstellbar (number.saugen_abwesend_verzoegerung), sonst Optionswert
+        self.away_delay = float(stored.get("away_delay", self.option("away_delay")))
         self.schedules = dict(stored.get("schedules", {}))  # Bereich -> {on, t1, t2}: Daueraufträge
         self.queue = {k: [list(j) for j in v] for k, v in (stored.get("queue") or {}).items()}  # Roboter -> wartende Aufträge
         self._register_services()
@@ -524,7 +526,7 @@ class VacuumModule(HomeToolsModule):
                  "selected": self.selected, "repeat_twice": self.repeat_twice,
                  "rooms": {**(stored.get("rooms") or {}), **self._rooms_cache},
                  "active": self._active, "schedules": self.schedules, "queue": self.queue,
-                 "schedule_mop": self.schedule_mop}
+                 "schedule_mop": self.schedule_mop, "away_delay": self.away_delay}
             )
 
     @callback
@@ -564,6 +566,13 @@ class VacuumModule(HomeToolsModule):
         self._save()
 
     @callback
+    def set_away_delay(self, minutes: float) -> None:
+        self.away_delay = float(minutes)
+        for listener in list(self._flag_listeners):
+            listener()
+        self._save()
+
+    @callback
     def set_schedule_mop(self, value: bool) -> None:
         self.schedule_mop = value
         for listener in list(self._flag_listeners):
@@ -587,7 +596,7 @@ class VacuumModule(HomeToolsModule):
             return
         if new.state == "on" and (old is None or old.state != "on"):
             self._cancel_away()
-            delay = float(self.option("away_delay")) * 60
+            delay = float(self.away_delay) * 60
             _LOGGER.info("Abwesend – Saugauftrag in %.0f min", delay / 60)
             self._away_timer = async_call_later(self.hass, delay, self._away_due)
         elif new.state != "on":
@@ -829,6 +838,9 @@ class VacuumModule(HomeToolsModule):
                 + [ScheduleSwitch(self, area, n) for area in self.areas for n in (1, 2)]
                 + [AwaySwitch(self, area) for area in self.areas]
                 + [RepeatSwitch(self), ScheduleMopSwitch(self)])
+        elif platform is Platform.NUMBER:
+            from .number import AwayDelayNumber  # noqa: PLC0415
+            add([AwayDelayNumber(self)])
         elif platform is Platform.TIME:
             from .time import ScheduleTime  # noqa: PLC0415
             add([ScheduleTime(self, area, n) for area in self.areas for n in (1, 2)])
