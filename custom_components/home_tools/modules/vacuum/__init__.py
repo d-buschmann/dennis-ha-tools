@@ -211,6 +211,7 @@ class VacuumModule(HomeToolsModule):
             vol.Required(cls.opt_key("due_days"), default=current("due_days")): number(1, 60, 1, "d"),
             vol.Required(cls.opt_key("count_days"), default=current("count_days")): number(1, 365, 1, "d"),
             vol.Required(cls.opt_key("keep_days"), default=current("keep_days")): number(7, 730, 1, "d"),
+            vol.Required(cls.opt_key("away_delay"), default=current("away_delay")): number(0, 240, 1, "min"),
             # Abwesenheit: Räume mit „Abwesend“ werden x Minuten nach Einschalten dieser Entität gesaugt
             vol.Optional(cls.opt_key("away_entity"), default=current("away_entity")): EntitySelector(EntitySelectorConfig()),
         }
@@ -308,7 +309,10 @@ class VacuumModule(HomeToolsModule):
         self._active = dict(stored.get("active", {}))  # Roboter -> {job, started}: laufender Auftrag, übersteht Neustarts
         self.schedule_mop = bool(stored.get("schedule_mop", False))
         # Verzögerung bei Abwesenheit: im Dashboard einstellbar (number.saugen_abwesend_verzoegerung), sonst Optionswert
-        self.away_delay = float(stored.get("away_delay", self.option("away_delay")))
+        # Wurde der Wert im Optionsmenü geändert, gilt er; sonst der zuletzt (z. B. im Dashboard) eingestellte
+        opt = float(self.option("away_delay"))
+        self.away_delay = opt if stored.get("away_delay_opt") != opt else float(stored.get("away_delay", opt))
+        self._away_delay_opt = opt
         self.schedules = dict(stored.get("schedules", {}))  # Bereich -> {on, t1, t2}: Daueraufträge
         self.queue = {k: [list(j) for j in v] for k, v in (stored.get("queue") or {}).items()}  # Roboter -> wartende Aufträge
         self._register_services()
@@ -526,7 +530,8 @@ class VacuumModule(HomeToolsModule):
                  "selected": self.selected, "repeat_twice": self.repeat_twice,
                  "rooms": {**(stored.get("rooms") or {}), **self._rooms_cache},
                  "active": self._active, "schedules": self.schedules, "queue": self.queue,
-                 "schedule_mop": self.schedule_mop, "away_delay": self.away_delay}
+                 "schedule_mop": self.schedule_mop, "away_delay": self.away_delay,
+                 "away_delay_opt": getattr(self, "_away_delay_opt", None)}
             )
 
     @callback
