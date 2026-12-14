@@ -99,3 +99,14 @@ def test_auftrag_von_aussen_besuchte_raeume():
     assert tr.current_job == ["flur", "kuche"]
     tr.set_job({"kuche"})                      # nachträglich bekannter Auftrag ersetzt die Schätzung
     assert tr.current_job == ["kuche"]
+
+
+def test_day_runs_hoechstens_einmal_pro_stunde():
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 7, 20, tzinfo=timezone.utc)
+    ts = now.timestamp()
+    R = t.CleanRecord
+    recs = [R("wz", ts - 7200, 600, "v", "r", True),
+            R("wz", ts - 5400, 600, "m", "r", True),   # 30 min später -> zählt nicht extra
+            R("wz", ts - 600, 600, "v", "r", True)]    # > 1 h später -> zweite Reinigung
+    assert t.day_runs(recs, 10, now)["2026-12-07"] == ["b", "v"]

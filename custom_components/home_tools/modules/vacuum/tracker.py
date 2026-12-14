@@ -325,18 +325,30 @@ def day_map(records: list[CleanRecord], days: int, now: datetime) -> dict[str, s
     return dict(sorted(out.items()))
 
 
-def day_runs(records: list[CleanRecord], days: int, now: datetime) -> dict[str, list[str]]:
-    """Datum (lokal, ISO) -> Arten der einzelnen erfolgreichen Reinigungen, zeitlich sortiert."""
+def day_runs(records: list[CleanRecord], days: int, now: datetime, window: float = 3600) -> dict[str, list[str]]:
+    """Datum (lokal, ISO) -> Arten der einzelnen erfolgreichen Reinigungen, zeitlich sortiert.
+
+    Reinigungen, die weniger als ``window`` Sekunden (Standard 1 Stunde) nach der
+    zuletzt gezählten beginnen, gelten als dieselbe (z. B. nach einer Unterbrechung);
+    ihre Art wird zusammengeführt.
+    """
     start = (now - timedelta(days=days - 1)).date()
     out: dict[str, list[str]] = {}
+    last: float | None = None
+    last_key: str | None = None
     for r in sorted(records, key=lambda x: x.start):
         if not r.success:
             continue
         d = datetime.fromtimestamp(r.start, tz=now.tzinfo).date()
-        if d >= start:
-            out.setdefault(d.isoformat(), []).append(r.kind)
+        if d < start:
+            continue
+        key = d.isoformat()
+        if last is not None and r.start - last < window and last_key in out:
+            out[last_key][-1] = merge_kind(out[last_key][-1], r.kind)
+            continue
+        out.setdefault(key, []).append(r.kind)
+        last, last_key = r.start, key
     return dict(sorted(out.items()))
-
 
 def expected_durations(records: dict[str, list[CleanRecord]], robot: str, last: int = 10) -> dict[str, float]:
     """Übliche Reinigungsdauer je Bereich (Median der letzten erfolgreichen Läufe dieses Roboters)."""
